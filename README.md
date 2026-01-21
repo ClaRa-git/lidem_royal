@@ -55,10 +55,27 @@ rustc --version
 
 Une fois dans le dossier racine du projet (là où se trouve le fichier `Cargo.toml`), utilisez les commandes suivantes :
 
-rajoute la dependencies: bevy = "0.18"
+rajoute la dependencies: bevy = "0.18.0"
 
 ```bash
 cargo init
+
+```
+### Compiler le projet (sans le lancer) :
+
+```bash
+sudo apt update
+sudo apt install -y \
+  pkg-config \
+  libwayland-dev \
+  libxkbcommon-dev \
+  libudev-dev \
+  libasound2-dev \
+  libx11-dev \
+  libxrandr-dev \
+  libxi-dev \
+  libxcursor-dev \
+  libxinerama-dev
 
 ```
 
