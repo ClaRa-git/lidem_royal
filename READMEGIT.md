@@ -1,6 +1,4 @@
-C'est une excellente pratique. Le **`git stash`** est ta "boîte à gants" : tu y ranges tes modifications actuelles pour que ton dossier soit propre, tu fais tes manipulations, et tu récupères tes notes après.
-
-Voici la procédure sécurisée pour récupérer le code de ta collègue sans perdre tes modifications en cours.
+Voici la procédure sécurisée pour récupérer le code sans perdre tes modifications en cours.
 
 ### 1. Procédure sécurisée avec le "Stash"
 
