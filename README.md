@@ -13,7 +13,7 @@ Ce guide permet d'installer Rust et de configurer l'environnement pour lancer le
 Si Rust n'est pas encore installé sur votre machine Linux, exécutez la commande suivante :
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf [https://sh.rustup.rs](https://sh.rustup.rs) | sh -s -- -y
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 ```
 
@@ -54,6 +54,13 @@ rustc --version
 ## 4. Lancement du Projet
 
 Une fois dans le dossier racine du projet (là où se trouve le fichier `Cargo.toml`), utilisez les commandes suivantes :
+
+rajoute la dependencies: bevy = "0.18"
+
+```bash
+cargo init
+
+```
 
 ### Compiler le projet (sans le lancer) :
 
