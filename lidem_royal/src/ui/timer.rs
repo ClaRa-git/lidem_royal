@@ -1,4 +1,6 @@
 use bevy::prelude::*;
+use super::AppState;
+
 #[derive(Resource)]
 pub struct CombatManager {
     pub timer: Timer,
@@ -8,6 +10,8 @@ pub struct CombatManager {
 #[derive(Component)]
 struct TimerText;
 
+#[derive(Component)]
+struct TimerUI;
 
 pub struct TimerPlugin;
 
@@ -18,12 +22,17 @@ impl Plugin for TimerPlugin {
                 timer: Timer::from_seconds(180.0, TimerMode::Once),
                 active: false,
             })
-            .add_systems(Startup, setup_ui)
-            .add_systems(Update, (update_timer, start_timer_debug));
+            .add_systems(OnEnter(AppState::Arena), setup_timer_ui)
+            .add_systems(OnExit(AppState::Arena), cleanup_timer_ui)
+            .add_systems(Update, (update_timer, start_timer_debug).run_if(in_state(AppState::Arena)));
     }
 }
 
-fn setup_ui(mut commands: Commands) {
+fn setup_timer_ui(mut commands: Commands, mut manager: ResMut<CombatManager>) {
+    // Reset timer when entering arena
+    manager.timer.reset();
+    manager.active = true;
+
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -33,20 +42,27 @@ fn setup_ui(mut commands: Commands) {
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)), 
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
         BorderColor(Color::WHITE),
-        BorderRadius::all(Val::Px(10.0)), 
+        BorderRadius::all(Val::Px(10.0)),
+        TimerUI,
     )).with_children(|parent| {
         parent.spawn((
             Text::new("03:00"),
             TextFont {
-                font_size: 35.0, 
+                font_size: 35.0,
                 ..default()
             },
             TextColor(Color::WHITE),
             TimerText,
         ));
     });
+}
+
+fn cleanup_timer_ui(mut commands: Commands, query: Query<Entity, With<TimerUI>>) {
+    for entity in query.iter() {
+        commands.entity(entity).despawn_recursive();
+    }
 }
 
 
@@ -59,7 +75,7 @@ fn update_timer(
 
     manager.timer.tick(time.delta());
     let remaining = manager.timer.remaining_secs();
-    
+
     let minutes = (remaining / 60.0) as u32;
     let seconds = (remaining % 60.0) as u32;
 
@@ -73,7 +89,7 @@ fn update_timer(
 
             if remaining <= 10.0 {
                 let alpha = (time.elapsed_secs() * 15.0).sin().abs();
-                color.0 = Color::srgba(1.0, 0.0, 0.0, alpha); 
+                color.0 = Color::srgba(1.0, 0.0, 0.0, alpha);
             } else if remaining <= 60.0 {
                 color.0 = Color::srgb(1.0, 0.0, 0.0);
             } else {
@@ -84,7 +100,7 @@ fn update_timer(
 }
 
 fn start_timer_debug(
-    keys: Res<ButtonInput<KeyCode>>, 
+    keys: Res<ButtonInput<KeyCode>>,
     mut manager: ResMut<CombatManager>,
     mut query: Query<&mut Text, With<TimerText>>,
 ) {
@@ -97,7 +113,7 @@ fn start_timer_debug(
     if keys.just_pressed(KeyCode::KeyR) {
         manager.timer.reset();
         manager.active = false;
-        
+
         for mut text in &mut query {
             **text = "03:00".to_string();
         }
