@@ -1,4 +1,5 @@
 use super::{AppState, LoggedUser};
+use crate::client::asset_cache::UiAssetCache;
 use crate::client::{network, session};
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -169,10 +170,10 @@ impl FocusedField {
 // UI BUILD
 // ===================================
 
-fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
+fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
     commands.insert_resource(LoginState::default());
 
-    let font = asset_server.load("fonts/Roboto-Regular.ttf");
+    let font = asset_cache.font.clone();
 
     // Camera
     commands.spawn((Camera2d, LoginScreen));
@@ -185,7 +186,7 @@ fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
             position_type: PositionType::Absolute,
             ..default()
         },
-        ImageNode::new(asset_server.load("ui/login_page/bg_login.png")),
+        ImageNode::new(asset_cache.login_bg.clone()),
         ZIndex(0),
         LoginScreen,
     ));
@@ -295,7 +296,7 @@ fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                                                     align_self: AlignSelf::Center,
                                                     ..default()
                                                 },
-                                                ImageNode::new(asset_server.load("ui/logo.png")),
+                                                ImageNode::new(asset_cache.logo.clone()),
                                             ));
 
                                             // Header avec titre
@@ -331,14 +332,14 @@ fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                                                 "USERNAME",
                                                 InputText::Username,
                                                 font.clone(),
-                                                asset_server.load("ui/login_page/user_icon.png"),
+                                                asset_cache.user_icon.clone(),
                                             );
                                             create_input_field(
                                                 parent,
                                                 "PASSWORD",
                                                 InputText::Password,
                                                 font.clone(),
-                                                asset_server.load("ui/login_page/pwd_icon.png"),
+                                                asset_cache.pwd_icon.clone(),
                                             );
 
                                             // Buttons
@@ -354,12 +355,12 @@ fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                                                     spawn_login_button(
                                                         parent,
                                                         font.clone(),
-                                                        &asset_server,
+                                                        asset_cache.login_button.clone(),
                                                     );
                                                     spawn_register_button(
                                                         parent,
                                                         font.clone(),
-                                                        &asset_server,
+                                                        asset_cache.register_button.clone(),
                                                     );
                                                 });
 
@@ -388,7 +389,7 @@ fn setup_login_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
 fn spawn_register_button(
     parent: &mut ChildBuilder,
     font: Handle<Font>,
-    asset_server: &AssetServer,
+    button_image: Handle<Image>,
 ) {
     parent
         .spawn((
@@ -401,7 +402,7 @@ fn spawn_register_button(
                 position_type: PositionType::Relative,
                 ..default()
             },
-            ImageNode::new(asset_server.load("ui/login_page/button1-removebg-preview.png")),
+            ImageNode::new(button_image),
             RegisterButton,
         ))
         .with_children(|parent| {
@@ -421,7 +422,7 @@ fn spawn_register_button(
         });
 }
 
-fn spawn_login_button(parent: &mut ChildBuilder, font: Handle<Font>, asset_server: &AssetServer) {
+fn spawn_login_button(parent: &mut ChildBuilder, font: Handle<Font>, button_image: Handle<Image>) {
     parent
         .spawn((
             Button,
@@ -433,7 +434,7 @@ fn spawn_login_button(parent: &mut ChildBuilder, font: Handle<Font>, asset_serve
                 position_type: PositionType::Relative,
                 ..default()
             },
-            ImageNode::new(asset_server.load("ui/login_page/button2-removebg-preview.png")),
+            ImageNode::new(button_image),
             LoginButton,
         ))
         .with_children(|parent| {
