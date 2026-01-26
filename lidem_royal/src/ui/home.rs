@@ -29,7 +29,7 @@ type LogoutButtonQuery<'w, 's> = Query<
     (Changed<Interaction>, With<LogoutButton>),
 >;
 
-fn setup_home_ui(mut commands: Commands, logged_user: Res<LoggedUser>) {
+fn setup_home_ui(mut commands: Commands, logged_user: Res<LoggedUser>, asset_server: Res<AssetServer>,) {
     // Caméra UI
     commands.spawn((Camera2d, HomeScreen));
 
@@ -98,8 +98,8 @@ fn setup_home_ui(mut commands: Commands, logged_user: Res<LoggedUser>) {
                         });
                 });
 
-            // ───── NAVBAR (reste en bas) ─────
-            spawn_navbar(parent);
+            // ───── NAVBAR  ─────
+            spawn_navbar(parent,&asset_server);
         });
 }
 
