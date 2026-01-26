@@ -3,8 +3,10 @@ use bevy::window::PresentMode;
 
 mod client;
 mod ui;
+mod timer;
 
 use ui::UiPlugin;
+use timer::TimerPlugin;
 
 fn main() {
     // Note: Le client se connecte au serveur via HTTP, pas besoin de DB locale
@@ -22,5 +24,6 @@ fn main() {
             ..default()
         }))
         .add_plugins(UiPlugin)
+        .add_plugins(TimerPlugin)
         .run();
 }
