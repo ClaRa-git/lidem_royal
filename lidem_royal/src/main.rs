@@ -3,10 +3,8 @@ use bevy::window::PresentMode;
 
 mod client;
 mod ui;
-mod timer;
 
 use ui::UiPlugin;
-use timer::TimerPlugin;
 
 // Constantes pour la clarté
 const MOBILE_WIDTH: f32 = 480.0;
@@ -30,6 +28,5 @@ fn main() {
             ..default()
         }))
         .add_plugins(UiPlugin)
-        .add_plugins(TimerPlugin)
         .run();
 }
