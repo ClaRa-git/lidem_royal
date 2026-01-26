@@ -6,4 +6,10 @@
 lidem_royal/data/session.txt
 *target
 
-*/Cargo.lock
+
+**/target
+
+**/Cargo.lock
+
+.DS_Store
+**/.DS_Store
