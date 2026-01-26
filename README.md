@@ -1,5 +1,12 @@
 # lidem_royal
 
+
+FRONT :
+lidem_royal
+
+BACK :
+lidem_server
+
 ---
 
 ```markdown
