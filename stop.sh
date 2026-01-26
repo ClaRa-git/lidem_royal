@@ -10,6 +10,6 @@ pkill -f "lidem_royal" 2>/dev/null || true
 
 # Arrêter Docker Compose (MariaDB)
 echo "🐳 [STOP] Arrêt de MariaDB..."
-docker-compose down
+docker compose down
 
 echo "✅ [STOP] Tous les services arrêtés"

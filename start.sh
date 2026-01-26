@@ -22,28 +22,29 @@ if docker ps --format '{{.Names}}' | grep -qx "lidem_mariadb"; then
   echo "✅ [START] MariaDB est déjà en cours (lidem_mariadb)."
 else
   echo "🐳 [START] Lancement de MariaDB..."
-  docker-compose up -d mariadb
+  docker compose up -d mariadb
 fi
 
 # =========================
-# 2) Attendre MariaDB ready
+# 2) Attendre MariaDB ready (healthcheck)
 # =========================
-echo "⏳ [START] Attente de MariaDB..."
-for i in {1..30}; do
-  if docker exec lidem_mariadb mariadb-admin ping -h localhost -u lidem_user -plidem_password --silent >/dev/null 2>&1; then
+echo "⏳ [START] Attente de MariaDB (healthcheck)..."
+for i in {1..60}; do
+  STATUS=$(docker inspect --format='{{.State.Health.Status}}' lidem_mariadb 2>/dev/null || echo "unknown")
+  if [ "$STATUS" = "healthy" ]; then
     echo "✅ [START] MariaDB est prêt!"
     break
   fi
-  if [ $i -eq 30 ]; then
+  if [ $i -eq 60 ]; then
     echo "❌ [START] Timeout MariaDB"
-    docker-compose logs --tail=50 mariadb
+    docker compose logs --tail=50 mariadb
     exit 1
   fi
   sleep 1
 done
 
 echo "📋 [START] Logs d'initialisation:"
-docker-compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | tail -10 || true
+docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | tail -10 || true
 
 # =========================
 # 3) Lancer serveur (background)
@@ -86,6 +87,6 @@ cd ..
 # =========================
 echo "🧹 [START] Nettoyage..."
 kill "$SERVER_PID" 2>/dev/null || true
-docker-compose stop
+docker compose stop
 
 echo "✅ [START] Arrêt terminé"
