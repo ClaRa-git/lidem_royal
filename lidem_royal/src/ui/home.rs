@@ -10,7 +10,11 @@ impl Plugin for HomePlugin {
         app.add_systems(OnEnter(AppState::Home), setup_home_ui)
             .add_systems(
                 Update,
-                handle_logout_button.run_if(in_state(AppState::Home)),
+                (
+                    handle_logout_button,
+                    handle_play_button,
+                )
+                    .run_if(in_state(AppState::Home)),
             )
             .add_systems(OnExit(AppState::Home), cleanup_home_ui);
     }
@@ -21,6 +25,9 @@ struct HomeScreen;
 
 #[derive(Component)]
 struct LogoutButton;
+
+#[derive(Component)]
+struct PlayButton;
 
 type LogoutButtonQuery<'w, 's> = Query<
     'w,
@@ -101,6 +108,36 @@ fn setup_home_ui(mut commands: Commands, logged_user: Res<LoggedUser>, asset_ser
             // ───── NAVBAR  ─────
             spawn_navbar(parent,&asset_server);
         });
+
+    // Bouton central: Aller à l'arène
+    // A retirer ou modifier
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                left: Val::Percent(40.0),
+                top: Val::Percent(45.0),
+                width: Val::Percent(20.0),
+                height: Val::Px(50.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
+            HomeScreen,
+            PlayButton,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new("Aller à l\'arène"),
+                TextFont {
+                    font_size: 18.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
 }
 
 fn handle_logout_button(
@@ -129,6 +166,27 @@ fn handle_logout_button(
             }
             Interaction::None => {
                 *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2));
+            }
+        }
+    }
+}
+
+// A modifier ou retirer
+fn handle_play_button(
+    mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<PlayButton>)>,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    for (interaction, mut color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
+                next_state.set(AppState::Arena);
+            }
+            Interaction::Hovered => {
+                *color = BackgroundColor(Color::srgb(0.3, 0.7, 1.0));
+            }
+            Interaction::None => {
+                *color = BackgroundColor(Color::srgb(0.2, 0.6, 0.9));
             }
         }
     }

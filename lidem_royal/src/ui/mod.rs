@@ -1,19 +1,22 @@
 mod home;
 mod loading;
 mod login;
-pub mod components;
+mod arena;
 
 use bevy::prelude::*;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
-use components::navbar::NavbarPlugin;
+use arena::ArenaPlugin;
+
+/// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]
     Loading,
     Login,
     Home,
+    Arena,
 }
 
 #[derive(Resource, Default)]
@@ -28,6 +31,7 @@ impl Plugin for UiPlugin {
         app.init_state::<AppState>()
             .init_resource::<LoggedUser>()
             .add_plugins((
+                ArenaPlugin
                 LoadingPlugin,
                 LoginPlugin,
                 HomePlugin,

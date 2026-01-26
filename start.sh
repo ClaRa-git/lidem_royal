@@ -1,0 +1,92 @@
+#!/bin/bash
+set -e
+
+echo "🚀 [START] Démarrage de LIDEM Royale..."
+
+# =========================
+# 0) Check port serveur
+# =========================
+SERVER_PORT=3000
+
+if lsof -nP -iTCP:$SERVER_PORT -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "❌ [START] Le port $SERVER_PORT est déjà utilisé. Serveur déjà lancé ?"
+  lsof -nP -iTCP:$SERVER_PORT -sTCP:LISTEN
+  echo "👉 Ferme le process ci-dessus ou lance un stop.sh, puis relance."
+  exit 1
+fi
+
+# =========================
+# 1) MariaDB (ne lance que si besoin)
+# =========================
+if docker ps --format '{{.Names}}' | grep -qx "lidem_mariadb"; then
+  echo "✅ [START] MariaDB est déjà en cours (lidem_mariadb)."
+else
+  echo "🐳 [START] Lancement de MariaDB..."
+  docker compose up -d mariadb
+fi
+
+# =========================
+# 2) Attendre MariaDB ready (healthcheck)
+# =========================
+echo "⏳ [START] Attente de MariaDB (healthcheck)..."
+for i in {1..60}; do
+  STATUS=$(docker inspect --format='{{.State.Health.Status}}' lidem_mariadb 2>/dev/null || echo "unknown")
+  if [ "$STATUS" = "healthy" ]; then
+    echo "✅ [START] MariaDB est prêt!"
+    break
+  fi
+  if [ $i -eq 60 ]; then
+    echo "❌ [START] Timeout MariaDB"
+    docker compose logs --tail=50 mariadb
+    exit 1
+  fi
+  sleep 1
+done
+
+echo "📋 [START] Logs d'initialisation:"
+docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | tail -10 || true
+
+# =========================
+# 3) Lancer serveur (background)
+# =========================
+echo "🔧 [START] Lancement du serveur..."
+cd lidem_server
+cargo run &
+SERVER_PID=$!
+cd ..
+
+# Wait serveur HTTP (plutôt que sleep 5)
+echo "⏳ [START] Attente du serveur sur http://127.0.0.1:$SERVER_PORT ..."
+for i in {1..60}; do
+  if curl -s "http://127.0.0.1:$SERVER_PORT" >/dev/null 2>&1; then
+    echo "✅ [START] Serveur prêt."
+    break
+  fi
+  if ! kill -0 "$SERVER_PID" >/dev/null 2>&1; then
+    echo "❌ [START] Le serveur a crash. Logs ci-dessous:"
+    wait "$SERVER_PID" || true
+    exit 1
+  fi
+  if [ $i -eq 60 ]; then
+    echo "❌ [START] Timeout serveur"
+    exit 1
+  fi
+  sleep 1
+done
+
+# =========================
+# 4) Lancer client
+# =========================
+echo "🎮 [START] Lancement du client Bevy..."
+cd lidem_royal
+cargo run
+cd ..
+
+# =========================
+# 5) Cleanup
+# =========================
+echo "🧹 [START] Nettoyage..."
+kill "$SERVER_PID" 2>/dev/null || true
+docker compose stop
+
+echo "✅ [START] Arrêt terminé"
