@@ -101,3 +101,90 @@ pub async fn verify_session(token: String) -> Result<VerifySessionResponse, Stri
 
     Ok(verify_response)
 }
+
+// ============================================================================
+// Game Data API - Static data for caching
+// ============================================================================
+
+/// Card data structure
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Card {
+    pub id: i64,
+    pub label: String,
+    pub max_level: i32,
+    pub range: Option<f64>,
+    pub damage: Option<i32>,
+    pub health: Option<i32>,
+    pub level: i32,
+    pub movement_speed: Option<f64>,
+    pub attack_speed: Option<f64>,
+    pub elixir_cost: i32,
+    pub life_time: Option<f64>,
+    pub radius: Option<f64>,
+    #[serde(rename = "type")]
+    pub card_type: String,
+    pub rarity: String,
+    pub icon_path: Option<String>,
+}
+
+/// Arena data structure
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Arena {
+    pub id: i64,
+    pub name: String,
+    pub required_trophies: i32,
+    pub icon_path: Option<String>,
+}
+
+/// Récupère toutes les cartes (pour cache)
+pub async fn fetch_all_cards() -> Result<Vec<Card>, String> {
+    let client = get_client();
+    let response = client
+        .get(format!("{}/cards", SERVER_URL))
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let cards = response
+        .json::<Vec<Card>>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(cards)
+}
+
+/// Récupère toutes les arènes (pour cache)
+pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
+    let client = get_client();
+    let response = client
+        .get(format!("{}/arenas", SERVER_URL))
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let arenas = response
+        .json::<Vec<Arena>>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(arenas)
+}
+
+// ============================================================================
+// Future endpoints (to be implemented)
+// ============================================================================
+
+// TODO: Add when server endpoints are ready
+// pub async fn fetch_user_profile(token: &str) -> Result<UserProfile, String>
+// pub async fn fetch_user_cards(token: &str) -> Result<Vec<UserCard>, String>
+// pub async fn fetch_user_decks(token: &str) -> Result<Vec<Deck>, String>
+// pub async fn create_deck(token: &str, label: &str) -> Result<i64, String>
+// pub async fn update_deck(token: &str, deck_id: i64, cards: Vec<i64>) -> Result<(), String>

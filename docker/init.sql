@@ -1,6 +1,10 @@
 -- Script d'initialisation de la base de données MariaDB pour Lidem Royale
 -- Ce script est exécuté automatiquement au premier démarrage du container
 
+CREATE DATABASE IF NOT EXISTS lidem_game
+    DEFAULT CHARACTER SET utf8mb4
+    DEFAULT COLLATE utf8mb4_unicode_ci;
+
 USE lidem_game;
 
 -- Table des utilisateurs
@@ -29,7 +33,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     INDEX idx_expires_at (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Index pour optimiser les recherches
+-- Index pour optimiser les recherches (idempotent)
+DROP INDEX IF EXISTS idx_users_trophies ON users;
 CREATE INDEX idx_users_trophies ON users(trophies DESC);
 
 -- Table des arènes
@@ -47,7 +52,7 @@ CREATE TABLE IF NOT EXISTS cards (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     label VARCHAR(255) NOT NULL,
     max_level INT NOT NULL,
-    range DECIMAL(10,2),
+    `range` DECIMAL(10,2),
     damage INT,
     health INT,
     level INT DEFAULT 1,
@@ -56,11 +61,11 @@ CREATE TABLE IF NOT EXISTS cards (
     elixir_cost INT NOT NULL,
     life_time DECIMAL(10,2),
     radius DECIMAL(10,2),
-    type VARCHAR(50) NOT NULL,
+    `type` VARCHAR(50) NOT NULL,
     rarity VARCHAR(50) NOT NULL,
     icon_path VARCHAR(500),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_type (type),
+    INDEX idx_type (`type`),
     INDEX idx_rarity (rarity)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -137,4 +142,4 @@ CREATE TABLE IF NOT EXISTS games (
     INDEX idx_created_at (created_at DESC)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO cards (label, max_level, range, damage, health, level, movement_speed, attack_speed, elixir_cost, life_time, radius, type, rarity, icon_path) VALUES ('Soldat', 14, 6.0, 218, 720, 1, 1.0, 1.0, 4, NULL, NULL, 'Troop', 'Rare', 'characters/SOLDAT');
+-- INSERT INTO cards (label, max_level, `range`, damage, health, level, movement_speed, attack_speed, elixir_cost, life_time, radius, `type`, rarity, icon_path) VALUES ('Soldat', 14, 6.0, 218, 720, 1, 1.0, 1.0, 4, NULL, NULL, 'Troop', 'Rare', 'characters/SOLDAT');

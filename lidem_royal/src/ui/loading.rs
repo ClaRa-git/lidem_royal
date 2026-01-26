@@ -1,10 +1,17 @@
-use crate::client::{network, session};
+use crate::client::{asset_cache::UiAssetCache, network, session};
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::{AppState, LoggedUser};
+
+// Loading screen colors - matching Clash Royale theme
+const LOADING_BG: Color = Color::srgb(0.1, 0.1, 0.1);
+const PROGRESS_BAR_BG: Color = Color::srgb(0.2, 0.2, 0.25);
+const PROGRESS_BAR_FILL: Color = Color::srgb(0.3, 0.6, 0.9); // Blue
+const PROGRESS_BORDER: Color = Color::srgb(0.95, 0.82, 0.45); // Gold
+const TEXT_COLOR: Color = Color::WHITE;
 
 /// Runtime Tokio global partagé
 static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -319,21 +326,42 @@ fn check_session(session_channel: Res<SessionCheckChannel>) {
     }
 }
 
+
 fn poll_session_results(
     session_channel: Res<SessionCheckChannel>,
-    mut ev_session: EventWriter<SessionCheckResult>,
+    mut progress: ResMut<LoadingProgress>,
 ) {
     while let Ok(result) = session_channel.receiver.try_recv() {
-        ev_session.send(result);
+        progress.session_result = Some(result);
     }
 }
 
 fn handle_session_result(
-    mut events: EventReader<SessionCheckResult>,
     mut next_state: ResMut<NextState<AppState>>,
     mut logged_user: ResMut<LoggedUser>,
+    mut progress: ResMut<LoadingProgress>,
+    asset_cache: Res<UiAssetCache>,
+    asset_server: Res<AssetServer>,
 ) {
-    for event in events.read() {
+    // Only transition when progress bar has reached at least 95%
+    // This ensures smooth visual feedback before transitioning
+    if progress.current < 0.95 {
+        return;
+    }
+
+    if !progress.assets_loaded && !asset_cache.is_loaded(&asset_server) {
+        return;
+    }
+
+    if progress.session_result.is_none() && progress.session_checked && progress.session_wait_secs > 3.0 {
+        println!("[LOADING] Session check timeout, redirection vers Login");
+        progress.session_result = Some(SessionCheckResult {
+            has_session: false,
+            username: None,
+        });
+    }
+
+    if let Some(event) = progress.session_result.take() {
         if event.has_session {
             if let Some(username) = &event.username {
                 logged_user.username = username.clone();
