@@ -1,0 +1,76 @@
+use sqlx::FromRow;
+use crate::database::DbPool;
+
+#[derive(Debug, FromRow)]
+struct SessionRow {
+    username: String,
+    expires_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Create a new session for a user
+pub async fn create_session(
+    pool: &DbPool,
+    user_id: i64,
+    username: &str,
+) -> Result<String, sqlx::Error> {
+    let token = uuid::Uuid::new_v4().to_string();
+    let expires_at = chrono::Utc::now() + chrono::Duration::days(30);
+
+    sqlx::query("INSERT INTO sessions (token, user_id, username, expires_at) VALUES (?, ?, ?, ?)")
+        .bind(&token)
+        .bind(user_id)
+        .bind(username)
+        .bind(expires_at)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(token)
+}
+
+/// Verify a session token and return the username if valid
+pub async fn verify_session(pool: &DbPool, token: &str) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query_as::<_, SessionRow>(
+        "SELECT username, expires_at FROM sessions WHERE token = ?",
+    )
+    .bind(token)
+    .fetch_optional(pool.as_ref())
+    .await?;
+
+    if let Some(session) = row {
+        // Check if session is not expired
+        if session.expires_at > chrono::Utc::now() {
+            return Ok(Some(session.username));
+        }
+    }
+
+    Ok(None)
+}
+
+/// Delete a session (logout)
+pub async fn delete_session(pool: &DbPool, token: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE token = ?")
+        .bind(token)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(())
+}
+
+/// Delete all expired sessions (cleanup)
+pub async fn delete_expired_sessions(pool: &DbPool) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()")
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(result.rows_affected())
+}
+
+/// Delete all sessions for a user (force logout)
+pub async fn delete_user_sessions(pool: &DbPool, user_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(user_id)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(())
+}
