@@ -2,6 +2,7 @@ use crate::client::{asset_cache::UiAssetCache, network, session};
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use super::{AppState, LoggedUser};
 
@@ -14,6 +15,7 @@ const TEXT_COLOR: Color = Color::WHITE;
 
 /// Runtime Tokio global partagé
 static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+const MIN_LOADING_DELAY_MS: u64 = 2000;
 
 fn get_runtime() -> &'static tokio::runtime::Runtime {
     TOKIO_RUNTIME.get_or_init(|| {
@@ -26,17 +28,37 @@ fn get_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+async fn send_result_with_delay(sender: Sender<SessionCheckResult>, result: SessionCheckResult) {
+    tokio::time::sleep(Duration::from_millis(MIN_LOADING_DELAY_MS)).await;
+    let _ = sender.send(result);
+}
+
 pub struct LoadingPlugin;
 
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SessionCheckChannel>()
             .init_resource::<LoadingProgress>()
+            .init_resource::<LoadingStatusTimer>()
             .add_event::<SessionCheckResult>()
-            .add_systems(OnEnter(AppState::Loading), (setup_asset_cache, setup_loading_ui))
+            .add_systems(
+                OnEnter(AppState::Loading),
+                (
+                    setup_loading_ui,
+                    reset_loading_progress,
+                    reset_loading_status_timer,
+                    check_session,
+                ),
+            )
             .add_systems(
                 Update,
-                (update_loading_progress, poll_session_results, handle_session_result)
+                (
+                    update_loading_progress,
+                    update_loading_ui,
+                    update_loading_status,
+                    poll_session_results,
+                    handle_session_result,
+                )
                     .run_if(in_state(AppState::Loading)),
             )
             .add_systems(OnExit(AppState::Loading), cleanup_loading_ui);
@@ -47,44 +69,13 @@ impl Plugin for LoadingPlugin {
 struct LoadingScreen;
 
 #[derive(Component)]
-struct ProgressBarFill;
+struct LoadingBarFill;
 
 #[derive(Component)]
-struct ProgressText;
+struct LoadingPercentText;
 
 #[derive(Component)]
-struct StatusText;
-
-#[derive(Resource)]
-struct LoadingProgress {
-    current: f32,  // 0.0 to 1.0
-    assets_loaded: bool,
-    session_checked: bool,
-    session_wait_secs: f32,
-    session_result: Option<SessionCheckResult>,
-}
-
-impl Default for LoadingProgress {
-    fn default() -> Self {
-        Self {
-            current: 0.0,
-            assets_loaded: false,
-            session_checked: false,
-            session_wait_secs: 0.0,
-            session_result: None,
-        }
-    }
-}
-
-fn setup_asset_cache(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    asset_cache: Option<Res<UiAssetCache>>,
-) {
-    if asset_cache.is_none() {
-        commands.insert_resource(UiAssetCache::load(&asset_server));
-    }
-}
+struct LoadingStatusText;
 
 #[derive(Event)]
 struct SessionCheckResult {
@@ -98,6 +89,36 @@ struct SessionCheckChannel {
     receiver: Receiver<SessionCheckResult>,
 }
 
+#[derive(Resource)]
+struct LoadingProgress {
+    elapsed: f32,
+    duration: f32,
+    total_assets: usize,
+    loaded_assets: usize,
+    network_done: bool,
+}
+
+#[derive(Resource)]
+struct LoadingStatusTimer(Timer);
+
+impl Default for LoadingStatusTimer {
+    fn default() -> Self {
+        Self(Timer::from_seconds(3.0, TimerMode::Once))
+    }
+}
+
+impl Default for LoadingProgress {
+    fn default() -> Self {
+        Self {
+            elapsed: 0.0,
+            duration: (MIN_LOADING_DELAY_MS as f32) / 1000.0,
+            total_assets: 0,
+            loaded_assets: 0,
+            network_done: false,
+        }
+    }
+}
+
 impl Default for SessionCheckChannel {
     fn default() -> Self {
         let (sender, receiver) = unbounded();
@@ -105,11 +126,10 @@ impl Default for SessionCheckChannel {
     }
 }
 
-fn setup_loading_ui(mut commands: Commands) {
-    // Caméra pour l'UI
+fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn((Camera2d, LoadingScreen));
 
-    // Full screen container
+    //  Grand Conteneur de fond (Remplissage Desktop sur les côtés)
     commands
         .spawn((
             Node {
@@ -119,157 +139,143 @@ fn setup_loading_ui(mut commands: Commands) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(LOADING_BG),
+            ImageNode::new(asset_server.load("images/backgrounds/background.png")), 
             LoadingScreen,
         ))
-        .with_children(|parent| {
-            // Centered column layout
-            parent
-                .spawn(Node {
+        .with_children(|root| {
+            // 2. Cadre du Jeu (Touche le haut et le bas, ratio préservé)
+            root.spawn((
+                Node {
+                    height: Val::Percent(100.0), // Touche le haut et le bas
+                    aspect_ratio: Some(480.0 / 900.0), // Garde la proportion mobile
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(20.0),
                     ..default()
-                })
-                .with_children(|col| {
-                    // Title text
-                    col.spawn((
-                        Text::new("LIDEM ROYALE"),
-                        TextFont {
-                            font_size: 48.0,
-                            ..default()
-                        },
-                        TextColor(PROGRESS_BORDER), // Gold color for title
-                    ));
+                },
+                ImageNode::new(asset_server.load("ui/login_bg.png")),
+            ))
+            .with_children(|parent| {
+                // Statut de connexion
+                parent.spawn((
+                    Text::new("Connexion au serveur..."),
+                    TextFont { font_size: 26.0, ..default() },
+                    TextColor(Color::srgb(1.0, 0.95, 0.75)),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(80.0), // Un peu plus haut pour l'esthétique
+                        ..default()
+                    },
+                    LoadingStatusText,
+                ));
 
-                    // Percentage text
-                    col.spawn((
-                        Text::new("0%"),
-                        TextFont {
-                            font_size: 32.0,
-                            ..default()
-                        },
-                        TextColor(TEXT_COLOR),
-                        ProgressText,
-                    ));
-
-                    // Progress bar container (gold border)
-                    col.spawn((
+                // Barre de progression
+                parent.spawn((
+                    Node {
+                        width: Val::Percent(80.0),
+                        height: Val::Px(26.0),
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(40.0),
+                        border: UiRect::all(Val::Px(2.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.10, 0.10, 0.16)),
+                    BorderColor(Color::srgb(0.35, 0.45, 0.65)),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
                         Node {
-                            width: Val::Px(336.0), // 70% of 480px window width
-                            height: Val::Px(30.0),
-                            padding: UiRect::all(Val::Px(3.0)),
+                            width: Val::Percent(0.0),
+                            height: Val::Percent(100.0),
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(0.0),
                             ..default()
                         },
-                        BackgroundColor(PROGRESS_BORDER),
-                        BorderRadius::all(Val::Px(8.0)),
-                    ))
-                    .with_children(|bar_outer| {
-                        // Inner dark background
-                        bar_outer
-                            .spawn((
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Percent(100.0),
-                                    overflow: Overflow::clip(),
-                                    ..default()
-                                },
-                                BackgroundColor(PROGRESS_BAR_BG),
-                                BorderRadius::all(Val::Px(5.0)),
-                            ))
-                            .with_children(|bar_inner| {
-                                // Blue fill (starts at 0% width, grows to 100%)
-                                bar_inner.spawn((
-                                    Node {
-                                        width: Val::Percent(0.0),
-                                        height: Val::Percent(100.0),
-                                        ..default()
-                                    },
-                                    BackgroundColor(PROGRESS_BAR_FILL),
-                                    ProgressBarFill,
-                                ));
-                            });
-                    });
-
-                    // Status text
-                    col.spawn((
-                        Text::new("Initializing..."),
-                        TextFont {
-                            font_size: 24.0,
-                            ..default()
-                        },
-                        TextColor(TEXT_COLOR),
-                        StatusText,
+                        BackgroundColor(Color::srgb(0.25, 0.65, 1.0)),
+                        LoadingBarFill,
+                    ));
+                    bar.spawn((
+                        Text::new("0%"),
+                        TextFont { font_size: 14.0, ..default() },
+                        TextColor(Color::WHITE),
+                        LoadingPercentText,
                     ));
                 });
+            });
         });
 }
 
-fn update_loading_progress(
-    time: Res<Time>,
-    mut progress: ResMut<LoadingProgress>,
-    mut query_fill: Query<&mut Node, (With<ProgressBarFill>, Without<ProgressText>, Without<StatusText>)>,
-    mut query_text: Query<&mut Text, (With<ProgressText>, Without<StatusText>)>,
-    mut query_status: Query<&mut Text, With<StatusText>>,
-    session_channel: Res<SessionCheckChannel>,
-    asset_cache: Res<UiAssetCache>,
-    asset_server: Res<AssetServer>,
+fn reset_loading_progress(mut progress: ResMut<LoadingProgress>) {
+    progress.elapsed = 0.0;
+}
+
+fn reset_loading_status_timer(mut timer: ResMut<LoadingStatusTimer>) {
+    timer.0.reset();
+}
+
+fn update_loading_progress(time: Res<Time>, mut progress: ResMut<LoadingProgress>) {
+    if progress.duration <= 0.0 {
+        progress.elapsed = 0.0;
+        return;
+    }
+    progress.elapsed = (progress.elapsed + time.delta_secs()).min(progress.duration);
+}
+
+fn compute_progress(progress: &LoadingProgress) -> f32 {
+    let time_ratio = if progress.duration <= 0.0 {
+        1.0
+    } else {
+        (progress.elapsed / progress.duration).clamp(0.0, 1.0)
+    };
+
+    let asset_ratio = if progress.total_assets == 0 {
+        0.0
+    } else {
+        (progress.loaded_assets as f32 / progress.total_assets as f32).clamp(0.0, 1.0)
+    };
+
+    let network_ratio = if progress.network_done { 1.0 } else { 0.0 };
+
+    ((time_ratio * 0.3) + (asset_ratio * 0.5) + (network_ratio * 0.2)).clamp(0.0, 1.0)
+}
+
+fn update_loading_ui(
+    progress: Res<LoadingProgress>,
+    mut bar_query: Query<&mut Node, With<LoadingBarFill>>,
+    mut text_query: Query<&mut Text, With<LoadingPercentText>>,
 ) {
-    // Increment progress (speed: 0.45 per second = ~2.2 seconds total)
-    progress.current += time.delta_secs() * 0.45;
-    progress.current = progress.current.min(1.0);
-
-    let percentage = (progress.current * 100.0) as i32;
-
-    // Update progress bar fill width
-    if let Ok(mut node) = query_fill.get_single_mut() {
-        node.width = Val::Percent(progress.current * 100.0);
+    if !progress.is_changed() {
+        return;
     }
 
-    // Update percentage text
-    if let Ok(mut text) = query_text.get_single_mut() {
-        text.0 = format!("{}%", percentage);
+    let ratio = compute_progress(&progress);
+    let percent_text = format!("{}%", (ratio * 100.0).round() as u32);
+
+    for mut node in &mut bar_query {
+        node.width = Val::Percent(ratio * 100.0);
     }
 
-    // Update status text and trigger actions based on progress
-    if let Ok(mut status) = query_status.get_single_mut() {
-        // Stage 1: 0-30% - Initializing
-        if progress.current < 0.30 {
-            status.0 = "Initializing...".to_string();
-        }
-        // Stage 2: 30-85% - Loading UI assets (real operation)
-        else if progress.current < 0.85 {
-            if !progress.assets_loaded {
-                status.0 = "Loading assets...".to_string();
-                if asset_cache.is_loaded(&asset_server) {
-                    progress.assets_loaded = true;
-                } else if progress.current > 0.84 {
-                    progress.current = 0.84;
-                }
-            } else {
-                status.0 = "Finalizing...".to_string();
-            }
-        }
-        // Stage 3: 85-100% - Verifying session (real operation)
-        else {
-            if !progress.session_checked {
-                status.0 = "Verifying session...".to_string();
-                progress.session_checked = true;
-                progress.session_wait_secs = 0.0;
+    for mut text in &mut text_query {
+        **text = percent_text.clone();
+    }
+}
 
-                // Trigger actual session check
-                check_session_internal(session_channel);
-            } else if progress.session_result.is_none() {
-                progress.session_wait_secs += time.delta_secs();
-            } else if progress.current >= 0.99 {
-                status.0 = "Ready!".to_string();
-            }
+fn update_loading_status(
+    time: Res<Time>,
+    mut timer: ResMut<LoadingStatusTimer>,
+    mut status_query: Query<&mut Visibility, With<LoadingStatusText>>,
+) {
+    if timer.0.tick(time.delta()).just_finished() {
+        for mut visibility in &mut status_query {
+            *visibility = Visibility::Hidden;
         }
     }
 }
 
-fn check_session_internal(session_channel: Res<SessionCheckChannel>) {
+fn check_session(session_channel: Res<SessionCheckChannel>) {
     let sender = session_channel.sender.clone();
 
     // Charger le token depuis le fichier
@@ -281,33 +287,42 @@ fn check_session_internal(session_channel: Res<SessionCheckChannel>) {
             match network::verify_session(token).await {
                 Ok(response) if response.success => {
                     println!("[LOADING] Session valide: {:?}", response.username);
-                    sender
-                        .send(SessionCheckResult {
+                    send_result_with_delay(
+                        sender,
+                        SessionCheckResult {
                             has_session: true,
                             username: response.username,
-                        })
-                        .ok();
+                        },
+                    )
+                    .await;
                 }
                 _ => {
                     println!("[LOADING] Session invalide");
-                    sender
-                        .send(SessionCheckResult {
+                    send_result_with_delay(
+                        sender,
+                        SessionCheckResult {
                             has_session: false,
                             username: None,
-                        })
-                        .ok();
+                        },
+                    )
+                    .await;
                 }
             }
         });
     } else {
         println!("[LOADING] Aucun token trouvé");
-        // Pas de token, on envoie directement le résultat
-        sender
-            .send(SessionCheckResult {
-                has_session: false,
-                username: None,
-            })
-            .ok();
+        // Pas de token, on envoie le résultat avec un délai minimal
+        let rt = get_runtime();
+        rt.spawn(async move {
+            send_result_with_delay(
+                sender,
+                SessionCheckResult {
+                    has_session: false,
+                    username: None,
+                },
+            )
+            .await;
+        });
     }
 }
 
