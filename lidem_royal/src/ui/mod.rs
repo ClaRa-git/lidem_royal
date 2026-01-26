@@ -1,11 +1,13 @@
 mod home;
 mod loading;
 mod login;
+mod arena;
 
 use bevy::prelude::*;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
+use arena::ArenaPlugin;
 
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -14,6 +16,7 @@ pub enum AppState {
     Loading,
     Login,
     Home,
+    Arena,
 }
 
 /// Resource pour stocker le user connecté
@@ -28,6 +31,6 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
             .init_resource::<LoggedUser>()
-            .add_plugins((LoadingPlugin, LoginPlugin, HomePlugin));
+            .add_plugins((LoadingPlugin, LoginPlugin, HomePlugin, ArenaPlugin));
     }
 }

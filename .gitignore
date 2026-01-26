@@ -4,6 +4,6 @@
 
 .env
 
-*/target
+**/target
 
 Cargo.lock
