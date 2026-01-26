@@ -25,12 +25,8 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (setup_camera, setup_deck_ui, setup_elixir_bar))
+        .add_systems(Startup, (setup_deck_ui, setup_elixir_bar))
         .add_systems(Update, (elixir_regen_system, play_card_system))
         .add_plugins(UiPlugin)
         .run();
-}
-
-fn setup_camera(mut commands: Commands) {
-    commands.spawn(Camera2d);
 }
