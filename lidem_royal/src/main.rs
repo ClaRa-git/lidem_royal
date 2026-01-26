@@ -5,11 +5,15 @@ mod client;
 mod ui;
 
 use ui::UiPlugin;
+mod components;
+
+use components::{
+    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    elixir::elixir_regen_system,
+    game::play_card_system,
+};
 
 fn main() {
-    // Note: Le client se connecte au serveur via HTTP, pas besoin de DB locale
-    println!("Démarrage de LIDEM Royale...");
-
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -21,6 +25,12 @@ fn main() {
             }),
             ..default()
         }))
+        .add_systems(Startup, (setup_camera, setup_deck_ui, setup_elixir_bar))
+        .add_systems(Update, (elixir_regen_system, play_card_system))
         .add_plugins(UiPlugin)
         .run();
+}
+
+fn setup_camera(mut commands: Commands) {
+    commands.spawn(Camera2d);
 }
