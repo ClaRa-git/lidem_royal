@@ -3,5 +3,5 @@
 # Added by cargo
 
 .env
-
+lidem_royal/data/session.txt
 *target

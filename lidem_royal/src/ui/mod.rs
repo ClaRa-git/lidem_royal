@@ -1,13 +1,13 @@
 mod home;
 mod loading;
 mod login;
+pub mod components;
 
 use bevy::prelude::*;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
-
-/// États de l'application
+use components::navbar::NavbarPlugin;
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]
@@ -16,7 +16,6 @@ pub enum AppState {
     Home,
 }
 
-/// Resource pour stocker le user connecté
 #[derive(Resource, Default)]
 pub struct LoggedUser {
     pub username: String,
@@ -28,6 +27,11 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
             .init_resource::<LoggedUser>()
-            .add_plugins((LoadingPlugin, LoginPlugin, HomePlugin));
+            .add_plugins((
+                LoadingPlugin,
+                LoginPlugin,
+                HomePlugin,
+                NavbarPlugin,
+            ));
     }
 }

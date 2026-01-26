@@ -15,7 +15,7 @@ fn main() {
             primary_window: Some(Window {
                 title: "LIDEM Royale Proto".into(),
                 resolution: (480.0, 900.0).into(),
-                resizable: false,
+                resizable: true,
                 present_mode: PresentMode::AutoVsync,
                 ..default()
             }),
