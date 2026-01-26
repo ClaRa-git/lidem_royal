@@ -3,6 +3,7 @@ mod home;
 mod loading;
 mod login;
 mod arena;
+mod settings;
 
 use bevy::prelude::*;
 use end_game::EndGamePlugin;
@@ -10,6 +11,7 @@ use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
 use arena::ArenaPlugin;
+use settings::SettingsPlugin;
 
 pub use end_game::EndGameData;
 
@@ -22,12 +24,14 @@ pub enum AppState {
     Home,
     EndGame,
     Arena,
+    Settings,
 }
 
 /// Resource pour stocker le user connecté
 #[derive(Resource, Default)]
 pub struct LoggedUser {
     pub username: String,
+    pub avatar_path: String,
 }
 
 pub struct UiPlugin;
@@ -36,6 +40,13 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
             .init_resource::<LoggedUser>()
-            .add_plugins((LoadingPlugin, LoginPlugin, HomePlugin, EndGamePlugin, ArenaPlugin));
+            .add_plugins((
+                LoadingPlugin,
+                LoginPlugin,
+                HomePlugin,
+                EndGamePlugin,
+                ArenaPlugin,
+                SettingsPlugin,
+            ));
     }
 }
