@@ -14,10 +14,10 @@ pub use end_game::EndGameData;
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
+    #[default]
     Loading,
     Login,
     Home,
-    #[default]
     EndGame,
 }
 
