@@ -96,6 +96,10 @@ struct LoadingProgress {
     total_assets: usize,
     loaded_assets: usize,
     network_done: bool,
+    assets_loaded: bool,
+    session_result: Option<SessionCheckResult>,
+    session_checked: bool,
+    session_wait_secs: f32,
 }
 
 #[derive(Resource)]
@@ -115,6 +119,10 @@ impl Default for LoadingProgress {
             total_assets: 0,
             loaded_assets: 0,
             network_done: false,
+            assets_loaded: false,
+            session_result: None,
+            session_checked: false,
+            session_wait_secs: 0.0,
         }
     }
 }
@@ -127,6 +135,9 @@ impl Default for SessionCheckChannel {
 }
 
 fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
+    // Insert the UiAssetCache resource to start loading assets
+    commands.insert_resource(UiAssetCache::load(&asset_server));
+
     commands.spawn((Camera2d, LoadingScreen));
 
     //  Grand Conteneur de fond (Remplissage Desktop sur les côtés)
@@ -216,12 +227,45 @@ fn reset_loading_status_timer(mut timer: ResMut<LoadingStatusTimer>) {
     timer.0.reset();
 }
 
-fn update_loading_progress(time: Res<Time>, mut progress: ResMut<LoadingProgress>) {
+fn update_loading_progress(
+    time: Res<Time>,
+    mut progress: ResMut<LoadingProgress>,
+    asset_cache: Option<Res<UiAssetCache>>,
+    asset_server: Res<AssetServer>,
+) {
     if progress.duration <= 0.0 {
         progress.elapsed = 0.0;
         return;
     }
     progress.elapsed = (progress.elapsed + time.delta_secs()).min(progress.duration);
+
+    // Track asset loading progress
+    if let Some(cache) = asset_cache {
+        // Count total assets (8 assets in UiAssetCache)
+        progress.total_assets = 8;
+
+        let mut loaded = 0;
+        if asset_server.is_loaded_with_dependencies(cache.font.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.login_bg.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.logo.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.user_icon.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.pwd_icon.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.register_button.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.login_button.id()) { loaded += 1; }
+        if asset_server.is_loaded_with_dependencies(cache.soldat_folder.id()) { loaded += 1; }
+
+        progress.loaded_assets = loaded;
+
+        if loaded == progress.total_assets {
+            progress.assets_loaded = true;
+        }
+    }
+
+    // Track session check timeout
+    if !progress.network_done {
+        progress.session_wait_secs += time.delta_secs();
+        progress.session_checked = true;
+    }
 }
 
 fn compute_progress(progress: &LoadingProgress) -> f32 {
@@ -333,6 +377,7 @@ fn poll_session_results(
 ) {
     while let Ok(result) = session_channel.receiver.try_recv() {
         progress.session_result = Some(result);
+        progress.network_done = true;
     }
 }
 
@@ -340,16 +385,16 @@ fn handle_session_result(
     mut next_state: ResMut<NextState<AppState>>,
     mut logged_user: ResMut<LoggedUser>,
     mut progress: ResMut<LoadingProgress>,
-    asset_cache: Res<UiAssetCache>,
-    asset_server: Res<AssetServer>,
 ) {
     // Only transition when progress bar has reached at least 95%
     // This ensures smooth visual feedback before transitioning
-    if progress.current < 0.95 {
+    let current = compute_progress(&progress);
+    if current < 0.95 {
         return;
     }
 
-    if !progress.assets_loaded && !asset_cache.is_loaded(&asset_server) {
+    // Ensure assets are loaded
+    if !progress.assets_loaded {
         return;
     }
 
@@ -363,9 +408,9 @@ fn handle_session_result(
 
     if let Some(event) = progress.session_result.take() {
         if event.has_session {
-            if let Some(username) = &event.username {
-                logged_user.username = username.clone();
+            if let Some(username) = event.username {
                 println!("[LOADING] Auto-login réussi: {}", username);
+                logged_user.username = username;
                 next_state.set(AppState::Home);
             } else {
                 next_state.set(AppState::Login);
