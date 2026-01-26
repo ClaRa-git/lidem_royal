@@ -86,8 +86,8 @@ fn spawn_button(
         .spawn((
             Button,
             Node {
-                width: Val::Percent(22.0),
-                height: Val::Percent(85.0),
+                width: Val::Percent(24.0),
+                height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column, // 👈 vertical
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
@@ -102,8 +102,8 @@ fn spawn_button(
             b.spawn((
                 ImageNode::new(asset_server.load(icon_path)),
                 Node {
-                    width: Val::Px(34.0),
-                    height: Val::Px(34.0),
+                    height: Val::Percent(65.0), // basé sur la hauteur du bouton
+                    aspect_ratio: Some(1.0),    // 👈 garde carré (Bevy 0.14+)
                     ..default()
                 },
             ));
