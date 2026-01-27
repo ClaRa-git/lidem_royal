@@ -50,12 +50,21 @@ docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | ta
 # 2.5) Charger les fixtures
 # =========================
 if [ -f "docker/fixtures.sql" ]; then
-  echo "📦 [START] Chargement des fixtures..."
-  docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game < docker/fixtures.sql
-  if [ $? -eq 0 ]; then
-    echo "✅ [START] Fixtures chargées avec succès"
+  echo "📦 [START] Vérification des fixtures..."
+  
+  # Vérifier si des cartes existent déjà dans la base de données
+  CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
+  
+  if [ "$CARD_COUNT" -gt 0 ]; then
+    echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes trouvées), skip du chargement"
   else
-    echo "⚠️  [START] Erreur lors du chargement des fixtures (peut-être déjà chargées)"
+    echo "📦 [START] Chargement des fixtures (aucune carte trouvée)..."
+    docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game < docker/fixtures.sql
+    if [ $? -eq 0 ]; then
+      echo "✅ [START] Fixtures chargées avec succès"
+    else
+      echo "⚠️  [START] Erreur lors du chargement des fixtures"
+    fi
   fi
 else
   echo "⚠️  [START] Fichier fixtures.sql introuvable, skip"

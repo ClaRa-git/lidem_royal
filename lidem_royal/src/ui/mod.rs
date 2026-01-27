@@ -26,12 +26,12 @@ use components::navbar::NavbarPlugin;
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
+    #[default]
     Loading,
     Login,
     Home,
     EndGame,
     Arena,
-    #[default]
     Shop,
     Settings,
     Navbar
