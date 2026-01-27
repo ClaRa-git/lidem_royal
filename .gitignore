@@ -3,6 +3,9 @@
 # Added by cargo
 
 .env
+lidem_royal/data/session.txt
+*target
+
 
 
 **/target
@@ -11,3 +14,5 @@
 
 .DS_Store
 **/.DS_Store
+
+.session.txt
