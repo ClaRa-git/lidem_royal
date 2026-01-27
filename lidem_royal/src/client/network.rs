@@ -48,6 +48,18 @@ pub struct VerifySessionResponse {
     pub username: Option<String>,
 }
 
+#[derive(Serialize)]
+struct ChangePasswordRequest {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct ChangePasswordResponse {
+    pub success: bool,
+    pub message: String,
+}
+
 /// Enregistre un nouveau compte sur le serveur
 pub async fn register(username: String, password: String) -> Result<AuthResponse, String> {
     let client = get_client();
@@ -100,6 +112,24 @@ pub async fn verify_session(token: String) -> Result<VerifySessionResponse, Stri
         .map_err(|e| format!("Erreur parsing: {}", e))?;
 
     Ok(verify_response)
+}
+
+/// Change le mot de passe d'un utilisateur
+pub async fn change_password(token: String, new_password: String) -> Result<ChangePasswordResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/change_password", SERVER_URL))
+        .json(&ChangePasswordRequest { token, new_password })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let change_response = response
+        .json::<ChangePasswordResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(change_response)
 }
 
 // ============================================================================
