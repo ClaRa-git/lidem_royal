@@ -170,39 +170,14 @@ fn handle_logout_button(
                 logged_user.username.clear();
                 next_state.set(AppState::Login);
             }
-            Interaction::Hovered => {
-                *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3));
-            }
-            Interaction::None => {
-                *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2));
-            }
+            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
+            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
         }
     }
 }
 
 fn handle_settings_button(
     mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<SettingsButton>)>,
-    mut next_state: ResMut<NextState<AppState>>,
-) {
-    for (interaction, mut color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
-                next_state.set(AppState::Settings);
-            }
-            Interaction::Hovered => {
-                *color = BackgroundColor(Color::srgb(0.3, 0.7, 1.0));
-            }
-            Interaction::None => {
-                *color = BackgroundColor(Color::srgb(0.2, 0.6, 0.9));
-            }
-        }
-    }
-}
-
-// A modifier ou retirer
-fn handle_play_button(
-    mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<PlayButton>)>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     for (interaction, mut color) in &mut interaction_query {
