@@ -1,6 +1,13 @@
 use super::AppState;
 use bevy::prelude::*;
 
+use crate::components::{
+    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    elixir::elixir_regen_system,
+    game::play_card_system,
+};
+
+
 // Constantes de la grille
 pub const GRID_COLS: usize = 44;        // Nombre de colonnes
 pub const GRID_ROWS: usize = 88;        // Nombre de lignes
@@ -164,7 +171,9 @@ impl Plugin for ArenaPlugin {
         app.add_systems(OnEnter(AppState::Arena), setup_camera)
             .add_systems(OnEnter(AppState::Arena), setup_arena)
             .add_systems(OnEnter(AppState::Arena), setup_grid.after(setup_arena))
-            .add_systems(OnExit(AppState::Arena), cleanup_arena);
+            .add_systems(OnExit(AppState::Arena), cleanup_arena)
+            .add_systems(OnEnter(AppState::Arena), (setup_deck_ui, setup_elixir_bar))
+            .add_systems(Update, (elixir_regen_system, play_card_system));
     }
 }
 
