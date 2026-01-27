@@ -106,6 +106,19 @@ fn default_limit() -> i64 {
     10
 }
 
+// User cards request/response structs
+#[derive(Deserialize)]
+struct UserCardsRequest {
+    token: String,
+}
+
+#[derive(Serialize)]
+struct UserCardsResponse {
+    success: bool,
+    owned_card_ids: Vec<i64>,
+    message: Option<String>,
+}
+
 #[tokio::main]
 async fn main() {
     // Charger les variables d'environnement depuis .env
@@ -132,6 +145,7 @@ async fn main() {
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
         .route("/user/change_password", post(change_password))
+        .route("/user/cards", post(get_user_cards))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -156,6 +170,7 @@ async fn main() {
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
     println!("  - POST /user/change_password        : Changer le mot de passe");
+    println!("  - POST /user/cards                  : Récupérer les cartes de l'utilisateur");
     println!("  - GET  /cards                       : Récupérer toutes les cartes");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
@@ -371,11 +386,11 @@ async fn verify_session(
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
     match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => (
+        Ok(Some(session_data)) => (
             StatusCode::OK,
             Json(VerifySessionResponse {
                 success: true,
-                username: Some(username),
+                username: Some(session_data.username),
             }),
         ),
         _ => (
@@ -414,7 +429,7 @@ async fn change_password(
     }
 
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -498,11 +513,17 @@ async fn change_password(
 /// Route GET /cards - Fetch all cards (for client cache)
 async fn get_cards(State(state): State<AppState>) -> impl IntoResponse {
     match services::card_service::get_all_cards(&state.db).await {
-        Ok(cards) => (StatusCode::OK, Json(cards)),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(Vec::new()),
-        ),
+        Ok(cards) => {
+            println!("✓ GET /cards: {} cartes trouvées", cards.len());
+            (StatusCode::OK, Json(cards))
+        },
+        Err(e) => {
+            eprintln!("✗ GET /cards erreur: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(Vec::new()),
+            )
+        },
     }
 }
 
@@ -513,6 +534,57 @@ async fn get_arenas(State(state): State<AppState>) -> impl IntoResponse {
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(Vec::new()),
+        ),
+    }
+}
+
+/// Route POST /user/cards - Fetch user's owned card IDs
+async fn get_user_cards(
+    State(state): State<AppState>,
+    Json(payload): Json<UserCardsRequest>,
+) -> impl IntoResponse {
+    // Vérifier la session
+    let session = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(UserCardsResponse {
+                    success: false,
+                    owned_card_ids: vec![],
+                    message: Some("Session invalide".to_string()),
+                }),
+            );
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UserCardsResponse {
+                    success: false,
+                    owned_card_ids: vec![],
+                    message: Some("Erreur serveur".to_string()),
+                }),
+            );
+        }
+    };
+
+    // Récupérer les IDs des cartes de l'utilisateur
+    match services::card_service::get_user_card_ids(&state.db, session.user_id).await {
+        Ok(card_ids) => (
+            StatusCode::OK,
+            Json(UserCardsResponse {
+                success: true,
+                owned_card_ids: card_ids,
+                message: None,
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UserCardsResponse {
+                success: false,
+                owned_card_ids: vec![],
+                message: Some("Erreur lors de la récupération des cartes".to_string()),
+            }),
         ),
     }
 }

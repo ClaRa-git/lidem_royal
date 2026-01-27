@@ -39,8 +39,14 @@ pub struct UserCard {
 /// Get all cards
 pub async fn get_all_cards(pool: &DbPool) -> Result<Vec<Card>, sqlx::Error> {
     let cards = sqlx::query_as::<_, Card>(
-        "SELECT id, label, max_level, `range`, damage, health, level,
-                movement_speed, attack_speed, elixir_cost, life_time, radius,
+        "SELECT id, label, max_level, 
+                CAST(`range` AS DOUBLE) as `range`, 
+                damage, health, level,
+                CAST(movement_speed AS DOUBLE) as movement_speed, 
+                CAST(attack_speed AS DOUBLE) as attack_speed, 
+                elixir_cost, 
+                CAST(life_time AS DOUBLE) as life_time, 
+                CAST(radius AS DOUBLE) as radius,
                 type as card_type, rarity, icon_path
          FROM cards
          ORDER BY elixir_cost, label"
@@ -54,8 +60,14 @@ pub async fn get_all_cards(pool: &DbPool) -> Result<Vec<Card>, sqlx::Error> {
 /// Get card by ID
 pub async fn get_card_by_id(pool: &DbPool, card_id: i64) -> Result<Option<Card>, sqlx::Error> {
     let card = sqlx::query_as::<_, Card>(
-        "SELECT id, label, max_level, `range`, damage, health, level,
-                movement_speed, attack_speed, elixir_cost, life_time, radius,
+        "SELECT id, label, max_level, 
+                CAST(`range` AS DOUBLE) as `range`, 
+                damage, health, level,
+                CAST(movement_speed AS DOUBLE) as movement_speed, 
+                CAST(attack_speed AS DOUBLE) as attack_speed, 
+                elixir_cost, 
+                CAST(life_time AS DOUBLE) as life_time, 
+                CAST(radius AS DOUBLE) as radius,
                 type as card_type, rarity, icon_path
          FROM cards
          WHERE id = ?"
@@ -160,4 +172,16 @@ pub async fn user_has_card(
     .await?;
 
     Ok(count > 0)
+}
+
+/// Get IDs of all cards owned by user
+pub async fn get_user_card_ids(pool: &DbPool, user_id: i64) -> Result<Vec<i64>, sqlx::Error> {
+    let card_ids = sqlx::query_scalar::<_, i64>(
+        "SELECT card_id FROM user_cards WHERE user_id = ?"
+    )
+    .bind(user_id)
+    .fetch_all(pool.as_ref())
+    .await?;
+
+    Ok(card_ids)
 }
