@@ -19,7 +19,6 @@ use login::LoginPlugin;
 use shop::ShopPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
-use arena::ArenaPlugin;
 use components::navbar::NavbarPlugin;
 
 /// États de l'application
