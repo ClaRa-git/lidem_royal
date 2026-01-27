@@ -67,6 +67,26 @@ pub async fn get_card_by_id(pool: &DbPool, card_id: i64) -> Result<Option<Card>,
     Ok(card)
 }
 
+/// Get cards by type
+pub async fn get_cards_by_type(
+    pool: &DbPool,
+    card_type: &str,
+) -> Result<Vec<Card>, sqlx::Error> {
+    let cards = sqlx::query_as::<_, Card>(
+        "SELECT id, label, max_level, `range`, damage, health, level,
+                movement_speed, attack_speed, elixir_cost, life_time, radius,
+                type as card_type, rarity, icon_path
+         FROM cards
+         WHERE type = ?
+         ORDER BY elixir_cost, label"
+    )
+    .bind(card_type)
+    .fetch_all(pool.as_ref())
+    .await?;
+
+    Ok(cards)
+}
+
 /// Get cards by rarity
 pub async fn get_cards_by_rarity(
     pool: &DbPool,

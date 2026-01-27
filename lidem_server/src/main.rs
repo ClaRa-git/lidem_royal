@@ -156,7 +156,7 @@ async fn main() {
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
     println!("  - POST /user/change_password        : Changer le mot de passe");
-    println!("  - GET  /cards                       : Récupérer toutes les cartes");
+    println!("  - GET  /cards?type=<type>           : Récupérer les cartes (optionnel: filter par type)");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
     println!("  - GET  /games/:id                   : Récupérer une partie");
@@ -495,9 +495,25 @@ async fn change_password(
     }
 }
 
-/// Route GET /cards - Fetch all cards (for client cache)
-async fn get_cards(State(state): State<AppState>) -> impl IntoResponse {
-    match services::card_service::get_all_cards(&state.db).await {
+/// Query parameter for card filtering
+#[derive(Deserialize)]
+struct CardQuery {
+    #[serde(rename = "type")]
+    card_type: Option<String>,
+}
+
+/// Route GET /cards - Fetch all cards (for client cache) with optional type filter
+async fn get_cards(
+    State(state): State<AppState>,
+    Query(query): Query<CardQuery>,
+) -> impl IntoResponse {
+    let result = if let Some(card_type) = query.card_type {
+        services::card_service::get_cards_by_type(&state.db, &card_type).await
+    } else {
+        services::card_service::get_all_cards(&state.db).await
+    };
+    
+    match result {
         Ok(cards) => (StatusCode::OK, Json(cards)),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,

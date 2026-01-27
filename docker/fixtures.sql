@@ -23,7 +23,7 @@ VALUES (
     NULL,
     'Building',
     'Rare',
-    'buildings/tower.png'
+    'cards/bomboniere.png'
 ) ON DUPLICATE KEY UPDATE label=label;
 
 -- 2. LAPIN (Combattant - Rare) - OR: 3
@@ -42,7 +42,7 @@ VALUES (
     NULL,
     'Combattant',
     'Rare',
-    'characters/LAPIN/face.png'
+    'cards/dog.png'
 ) ON DUPLICATE KEY UPDATE label=label;
 
 -- 3. PÉGASE (Troop - Legendary) - OR: 4
@@ -61,7 +61,7 @@ VALUES (
     NULL,
     'Troop',
     'Legendary',
-    'characters/PEGASE/face.png'
+    'cards/pegase.png'
 ) ON DUPLICATE KEY UPDATE label=label;
 
 -- 4. CHAT (Building - Rare) - OR: 4
@@ -80,7 +80,7 @@ VALUES (
     NULL,
     'Building',
     'Rare',
-    'characters/CHAT/face.png'
+    'cards/chat.png'
 ) ON DUPLICATE KEY UPDATE label=label;
 
 -- 5. ROBOT (Troop - Epic) - OR: 7
@@ -99,7 +99,7 @@ VALUES (
     NULL,
     'Troop',
     'Epic',
-    'characters/ROBOT/face.png'
+    'cards/robot.png'
 ) ON DUPLICATE KEY UPDATE label=label;
 
 -- 6. SOLDAT (Troop - Rare) - OR: 4
@@ -118,5 +118,5 @@ VALUES (
     NULL,
     'Troop',
     'Rare',
-    'characters/SOLDAT/face.png'
+    'cards/soldat.png'
 ) ON DUPLICATE KEY UPDATE label=label;
