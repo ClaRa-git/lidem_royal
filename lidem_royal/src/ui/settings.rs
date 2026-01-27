@@ -67,28 +67,32 @@ struct SaveButton;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum InputField {
     Username,
-    AvatarPath,
     Password,
 }
 
 #[derive(Component)]
 enum InputText {
     Username,
-    AvatarPath,
     Password,
 }
 
 #[derive(Component)]
-struct VolumeBarFill;
+struct VolumeBarFill(AudioChannel);
 
 #[derive(Component)]
-struct VolumeValueText;
+struct VolumeValueText(AudioChannel);
 
 #[derive(Component)]
-struct VolumeDownButton;
+struct VolumeDownButton(AudioChannel);
 
 #[derive(Component)]
-struct VolumeUpButton;
+struct VolumeUpButton(AudioChannel);
+
+#[derive(Clone, Copy)]
+enum AudioChannel {
+    Music,
+    Sfx,
+}
 
 #[derive(Component)]
 struct AvatarPreview;
@@ -125,7 +129,8 @@ struct SettingsState {
     password_input: String,
     avatar_handle: Option<Handle<Image>>,
     focused_field: Option<InputField>,
-    volume: f32,
+    music_volume: f32,
+    sfx_volume: f32,
 }
 
 impl Default for SettingsState {
@@ -136,19 +141,24 @@ impl Default for SettingsState {
             password_input: String::new(),
             avatar_handle: None,
             focused_field: None,
-            volume: 0.5,
+            music_volume: 0.5,
+            sfx_volume: 0.5,
         }
     }
 }
 
 #[derive(Resource)]
 struct AudioSettings {
-    master_volume: f32,
+    music_volume: f32,
+    sfx_volume: f32,
 }
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        Self { master_volume: 0.5 }
+        Self {
+            music_volume: 0.5,
+            sfx_volume: 0.5,
+        }
     }
 }
 
@@ -163,8 +173,10 @@ fn setup_settings_ui(
     settings_state.avatar_path_input = logged_user.avatar_path.clone();
     settings_state.password_input.clear();
     settings_state.focused_field = Some(InputField::Username);
-    settings_state.volume = audio_settings.master_volume;
+    settings_state.music_volume = audio_settings.music_volume;
+    settings_state.sfx_volume = audio_settings.sfx_volume;
     settings_state.avatar_handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
+        .ok()
         .or_else(|| Some(create_placeholder_avatar(&mut images)));
 
     commands.spawn((Camera2d, SettingsScreen));
@@ -215,12 +227,18 @@ fn setup_settings_ui(
                 InputText::Username,
             );
 
-            spawn_input_row(
-                parent,
-                "Avatar",
-                InputField::AvatarPath,
-                InputText::AvatarPath,
-            );
+            parent.spawn((
+                Text::new("Avatar"),
+                TextFont {
+                    font_size: 18.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.85, 0.9, 0.95)),
+                Node {
+                    margin: UiRect::top(Val::Px(12.0)),
+                    ..default()
+                },
+            ));
 
             spawn_avatar_picker(parent, settings_state.avatar_handle.clone());
 
@@ -244,7 +262,8 @@ fn setup_settings_ui(
                 },
             ));
 
-            spawn_volume_controls(parent);
+            spawn_volume_controls(parent, "Musique", AudioChannel::Music);
+            spawn_volume_controls(parent, "Effets", AudioChannel::Sfx);
 
             parent
                 .spawn((
@@ -407,7 +426,20 @@ fn spawn_avatar_picker(parent: &mut ChildBuilder, avatar_handle: Option<Handle<I
         });
 }
 
-fn spawn_volume_controls(parent: &mut ChildBuilder) {
+fn spawn_volume_controls(parent: &mut ChildBuilder, label: &str, channel: AudioChannel) {
+    parent.spawn((
+        Text::new(label),
+        TextFont {
+            font_size: 18.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.85, 0.9, 0.95)),
+        Node {
+            margin: UiRect::top(Val::Px(12.0)),
+            ..default()
+        },
+    ));
+
     parent
         .spawn((
             Node {
@@ -415,7 +447,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                 height: Val::Px(42.0),
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
-                margin: UiRect::top(Val::Px(12.0)),
+                margin: UiRect::top(Val::Px(6.0)),
                 ..default()
             },
             SettingsScreen,
@@ -432,7 +464,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.3, 0.3, 0.4)),
-                    VolumeDownButton,
+                    VolumeDownButton(channel),
                 ))
                 .with_children(|btn| {
                     btn.spawn((
@@ -451,6 +483,8 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                     height: Val::Px(18.0),
                     position_type: PositionType::Relative,
                     overflow: Overflow::clip(),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
                 BackgroundColor(Color::srgb(0.15, 0.15, 0.2)),
@@ -461,10 +495,13 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                     Node {
                         width: Val::Percent(0.0),
                         height: Val::Percent(100.0),
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.25, 0.65, 1.0)),
-                    VolumeBarFill,
+                    VolumeBarFill(channel),
                 ));
 
                 bar.spawn((
@@ -474,7 +511,11 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                         ..default()
                     },
                     TextColor(Color::WHITE),
-                    VolumeValueText,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        ..default()
+                    },
+                    VolumeValueText(channel),
                 ));
             });
 
@@ -489,7 +530,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder) {
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.3, 0.3, 0.4)),
-                    VolumeUpButton,
+                    VolumeUpButton(channel),
                 ))
                 .with_children(|btn| {
                     btn.spawn((
@@ -537,7 +578,8 @@ fn handle_save_button(
                 *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
                 logged_user.username = settings_state.username_input.trim().to_string();
                 logged_user.avatar_path = settings_state.avatar_path_input.trim().to_string();
-                audio_settings.master_volume = settings_state.volume;
+                audio_settings.music_volume = settings_state.music_volume;
+                audio_settings.sfx_volume = settings_state.sfx_volume;
 
                 let new_password = settings_state.password_input.trim().to_string();
                 if !new_password.is_empty() {
@@ -588,8 +630,7 @@ fn handle_text_input(
 ) {
     if keyboard.just_pressed(KeyCode::Tab) {
         settings_state.focused_field = match settings_state.focused_field {
-            Some(InputField::Username) => Some(InputField::AvatarPath),
-            Some(InputField::AvatarPath) => Some(InputField::Password),
+            Some(InputField::Username) => Some(InputField::Password),
             Some(InputField::Password) => Some(InputField::Username),
             None => Some(InputField::Username),
         };
@@ -599,9 +640,6 @@ fn handle_text_input(
         match settings_state.focused_field {
             Some(InputField::Username) => {
                 settings_state.username_input.pop();
-            }
-            Some(InputField::AvatarPath) => {
-                settings_state.avatar_path_input.pop();
             }
             Some(InputField::Password) => {
                 settings_state.password_input.pop();
@@ -624,11 +662,6 @@ fn handle_text_input(
                     Some(InputField::Username) => {
                         if settings_state.username_input.chars().count() < 20 {
                             settings_state.username_input.push(c);
-                        }
-                    }
-                    Some(InputField::AvatarPath) => {
-                        if settings_state.avatar_path_input.chars().count() < 120 {
-                            settings_state.avatar_path_input.push(c);
                         }
                     }
                     Some(InputField::Password) => {
@@ -657,18 +690,20 @@ fn update_input_visual_state(
 }
 
 fn handle_volume_buttons(
-    mut down_query: Query<&Interaction, (Changed<Interaction>, With<VolumeDownButton>)>,
-    mut up_query: Query<&Interaction, (Changed<Interaction>, With<VolumeUpButton>)>,
+    mut down_query: Query<(&Interaction, &VolumeDownButton), Changed<Interaction>>,
+    mut up_query: Query<(&Interaction, &VolumeUpButton), Changed<Interaction>>,
     mut settings_state: ResMut<SettingsState>,
 ) {
-    for interaction in &mut down_query {
+    for (interaction, button) in &mut down_query {
         if *interaction == Interaction::Pressed {
-            settings_state.volume = (settings_state.volume - 0.05).clamp(0.0, 1.0);
+            let volume = volume_mut(&mut settings_state, button.0);
+            *volume = (*volume - 0.05).clamp(0.0, 1.0);
         }
     }
-    for interaction in &mut up_query {
+    for (interaction, button) in &mut up_query {
         if *interaction == Interaction::Pressed {
-            settings_state.volume = (settings_state.volume + 0.05).clamp(0.0, 1.0);
+            let volume = volume_mut(&mut settings_state, button.0);
+            *volume = (*volume + 0.05).clamp(0.0, 1.0);
         }
     }
 }
@@ -677,6 +712,7 @@ fn handle_avatar_pick_button(
     mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<AvatarPickButton>)>,
     mut settings_state: ResMut<SettingsState>,
     mut images: ResMut<Assets<Image>>,
+    mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
 ) {
     for interaction in &mut interaction_query {
         if *interaction == Interaction::Pressed {
@@ -686,9 +722,24 @@ fn handle_avatar_pick_button(
             {
                 let path_string = path.display().to_string();
                 settings_state.avatar_path_input = path_string.clone();
-                if let Some(handle) = load_avatar_from_path(&path_string, &mut images) {
-                    settings_state.avatar_handle = Some(handle);
+                match load_avatar_from_path(&path_string, &mut images) {
+                    Ok(handle) => {
+                        settings_state.avatar_handle = Some(handle);
+                        if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                            **text = "Avatar mis à jour".to_string();
+                            *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+                        }
+                    }
+                    Err(message) => {
+                        if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                            **text = message;
+                            *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+                        }
+                    }
                 }
+            } else if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = "Sélection annulée ou accès refusé".to_string();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
             }
         }
     }
@@ -723,9 +774,9 @@ fn update_settings_ui(
     settings_state: Res<SettingsState>,
     mut text_query: ParamSet<(
         Query<(&mut Text, &InputText)>,
-        Query<&mut Text, With<VolumeValueText>>,
+        Query<(&mut Text, &VolumeValueText)>,
     )>,
-    mut volume_bar_query: Query<&mut Node, With<VolumeBarFill>>,
+    mut volume_bar_query: Query<(&mut Node, &VolumeBarFill)>,
     mut avatar_query: Query<&mut ImageNode, With<AvatarPreview>>,
 ) {
     if !settings_state.is_changed() {
@@ -742,14 +793,6 @@ fn update_settings_ui(
                 };
                 **text = value;
             }
-            InputText::AvatarPath => {
-                let value = if settings_state.avatar_path_input.is_empty() {
-                    "Chemin vers l'image...".to_string()
-                } else {
-                    avatar_display_name(&settings_state.avatar_path_input)
-                };
-                **text = value;
-            }
             InputText::Password => {
                 let value = if settings_state.password_input.is_empty() {
                     "Nouveau mot de passe...".to_string()
@@ -761,13 +804,15 @@ fn update_settings_ui(
         }
     }
 
-    let percent = (settings_state.volume * 100.0).round() as u32;
-    for mut text in &mut text_query.p1() {
+    for (mut text, label) in &mut text_query.p1() {
+        let volume = volume_value(&settings_state, label.0);
+        let percent = (volume * 100.0).round() as u32;
         **text = format!("{}%", percent);
     }
 
-    for mut node in &mut volume_bar_query {
-        node.width = Val::Percent(settings_state.volume * 100.0);
+    for (mut node, bar) in &mut volume_bar_query {
+        let volume = volume_value(&settings_state, bar.0);
+        node.width = Val::Percent(volume * 100.0);
     }
 
     if let Some(handle) = &settings_state.avatar_handle {
@@ -777,16 +822,18 @@ fn update_settings_ui(
     }
 }
 
-fn avatar_display_name(path: &str) -> String {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return String::new();
+fn volume_value(settings_state: &SettingsState, channel: AudioChannel) -> f32 {
+    match channel {
+        AudioChannel::Music => settings_state.music_volume,
+        AudioChannel::Sfx => settings_state.sfx_volume,
     }
-    std::path::Path::new(trimmed)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(trimmed)
-        .to_string()
+}
+
+fn volume_mut(settings_state: &mut SettingsState, channel: AudioChannel) -> &mut f32 {
+    match channel {
+        AudioChannel::Music => &mut settings_state.music_volume,
+        AudioChannel::Sfx => &mut settings_state.sfx_volume,
+    }
 }
 
 fn cleanup_settings_ui(mut commands: Commands, query: Query<Entity, With<SettingsScreen>>) {
@@ -811,12 +858,14 @@ fn create_placeholder_avatar(images: &mut Assets<Image>) -> Handle<Image> {
     images.add(image)
 }
 
-fn load_avatar_from_path(path: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+fn load_avatar_from_path(path: &str, images: &mut Assets<Image>) -> Result<Handle<Image>, String> {
     if path.trim().is_empty() {
-        return None;
+        return Err("Chemin d'image vide".to_string());
     }
-    let bytes = std::fs::read(path).ok()?;
-    let dynamic = image::load_from_memory(&bytes).ok()?;
+    let bytes = std::fs::read(path)
+        .map_err(|_| "Impossible de lire le fichier".to_string())?;
+    let dynamic = image::load_from_memory(&bytes)
+        .map_err(|_| "Format d'image invalide".to_string())?;
     let image = Image::from_dynamic(dynamic, true, RenderAssetUsages::RENDER_WORLD);
-    Some(images.add(image))
+    Ok(images.add(image))
 }
