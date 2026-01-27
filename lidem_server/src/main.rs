@@ -11,6 +11,7 @@ use axum::{
 use database::DbPool;
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 struct AppState {
@@ -58,6 +59,24 @@ struct ChangePasswordRequest {
 struct ChangePasswordResponse {
     success: bool,
     message: String,
+}
+
+#[derive(Serialize)]
+struct AvatarPresetsResponse {
+    presets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SetAvatarPresetRequest {
+    token: String,
+    filename: String,
+}
+
+#[derive(Serialize)]
+struct SetAvatarPresetResponse {
+    success: bool,
+    message: String,
+    icon_url: Option<String>,
 }
 
 // Game-related request/response structs
@@ -132,6 +151,8 @@ async fn main() {
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
         .route("/user/change_password", post(change_password))
+        .route("/avatars/presets", get(get_avatar_presets))
+        .route("/user/avatar_preset", post(set_avatar_preset))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -144,6 +165,7 @@ async fn main() {
         .route("/games/user/:user_id", get(get_user_games))
         .route("/games/user/:user_id/active", get(get_active_game))
         .route("/games/user/:user_id/stats", get(get_user_stats))
+        .nest_service("/download_avatar", ServeDir::new("download_avatar"))
         .layer(cors)
         .with_state(state);
 
@@ -156,6 +178,8 @@ async fn main() {
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
     println!("  - POST /user/change_password        : Changer le mot de passe");
+    println!("  - GET  /avatars/presets             : Liste des avatars prédéfinis");
+    println!("  - POST /user/avatar_preset          : Appliquer un avatar prédéfini");
     println!("  - GET  /cards                       : Récupérer toutes les cartes");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
@@ -383,6 +407,148 @@ async fn verify_session(
             Json(VerifySessionResponse {
                 success: false,
                 username: None,
+            }),
+        ),
+    }
+}
+
+/// Route GET /avatars/presets
+async fn get_avatar_presets() -> impl IntoResponse {
+    let mut presets = Vec::new();
+    let entries = match std::fs::read_dir("download_avatar") {
+        Ok(entries) => entries,
+        Err(_) => {
+            return (
+                StatusCode::OK,
+                Json(AvatarPresetsResponse { presets }),
+            )
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let ext = ext.to_lowercase();
+            if ext != "png" && ext != "jpg" && ext != "jpeg" {
+                continue;
+            }
+        } else {
+            continue;
+        }
+
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            presets.push(name.to_string());
+        }
+    }
+
+    presets.sort();
+
+    (
+        StatusCode::OK,
+        Json(AvatarPresetsResponse { presets }),
+    )
+}
+
+/// Route POST /user/avatar_preset
+async fn set_avatar_preset(
+    State(state): State<AppState>,
+    Json(payload): Json<SetAvatarPresetRequest>,
+) -> impl IntoResponse {
+    let filename = std::path::Path::new(&payload.filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string());
+
+    let Some(filename) = filename else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Nom de fichier invalide".to_string(),
+                icon_url: None,
+            }),
+        );
+    };
+
+    let file_path = std::path::Path::new("download_avatar").join(&filename);
+    if !file_path.exists() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Fichier introuvable".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    let icon_url = format!("/download_avatar/{}", filename);
+    match services::user_service::update_icon(&state.db, user.id, &icon_url).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(SetAvatarPresetResponse {
+                success: true,
+                message: "Avatar mis à jour".to_string(),
+                icon_url: Some(icon_url),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+                icon_url: None,
             }),
         ),
     }
