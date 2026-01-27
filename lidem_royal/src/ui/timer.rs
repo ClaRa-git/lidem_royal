@@ -29,9 +29,11 @@ impl Plugin for TimerPlugin {
 }
 
 fn setup_timer_ui(mut commands: Commands, mut manager: ResMut<CombatManager>) {
-    // Reset timer when entering arena
-    manager.timer.reset();
+    // Réinitialisation complète du timer pour une nouvelle partie
+    manager.timer = Timer::from_seconds(180.0, TimerMode::Once);
     manager.active = true;
+    
+    println!("[TIMER] Timer réinitialisé pour une nouvelle partie");
 
     commands.spawn((
         Node {
@@ -70,6 +72,7 @@ fn update_timer(
     time: Res<Time>,
     mut manager: ResMut<CombatManager>,
     mut query: Query<(&mut Text, &mut TextColor), With<TimerText>>,
+    mut next_state: ResMut<NextState<AppState>>,
 ) {
     if !manager.active { return; }
 
@@ -84,6 +87,9 @@ fn update_timer(
             **text = "FIN".to_string();
             color.0 = Color::srgb(1.0, 0.0, 0.0);
             manager.active = false;
+            
+            // Transition vers l'écran de fin de partie
+            next_state.set(AppState::EndGame);
         } else {
             **text = format!("{:02}:{:02}", minutes, seconds);
 
