@@ -48,6 +48,18 @@ struct VerifySessionResponse {
     username: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordResponse {
+    success: bool,
+    message: String,
+}
+
 // Game-related request/response structs
 #[derive(Deserialize)]
 struct CreateGameRequest {
@@ -119,6 +131,7 @@ async fn main() {
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
+        .route("/user/change_password", post(change_password))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -142,6 +155,7 @@ async fn main() {
     println!("  - POST /register                    : Créer un compte");
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
+    println!("  - POST /user/change_password        : Changer le mot de passe");
     println!("  - GET  /cards                       : Récupérer toutes les cartes");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
@@ -369,6 +383,113 @@ async fn verify_session(
             Json(VerifySessionResponse {
                 success: false,
                 username: None,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/change_password
+async fn change_password(
+    State(state): State<AppState>,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> impl IntoResponse {
+    if payload.new_password.len() < 6 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop court (min 6 caractères)".to_string(),
+            }),
+        );
+    }
+
+    if payload.new_password.len() > 30 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop long (max 30 caractères)".to_string(),
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let password_hash = match bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST) {
+        Ok(hash) => hash,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur lors du hashage".to_string(),
+                }),
+            )
+        }
+    };
+
+    match services::user_service::update_password(&state.db, user.id, &password_hash).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(ChangePasswordResponse {
+                success: true,
+                message: "Votre mot de passe a bien été modifié".to_string(),
+            }),
+        ),
+        Ok(false) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Impossible de modifier le mot de passe".to_string(),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
             }),
         ),
     }

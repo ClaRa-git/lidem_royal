@@ -3,10 +3,15 @@ use bevy::window::PresentMode;
 
 mod client;
 mod ui;
-mod timer;
 
 use ui::UiPlugin;
-use timer::TimerPlugin;
+mod components;
+
+use components::{
+    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    elixir::elixir_regen_system,
+    game::play_card_system,
+};
 
 // Constantes pour la clarté
 const MOBILE_WIDTH: f32 = 480.0;
@@ -15,9 +20,6 @@ const DESKTOP_WIDTH: f32 = 1280.0;
 const DESKTOP_HEIGHT: f32 = 720.0;
 
 fn main() {
-    // Note: Le client se connecte au serveur via HTTP, pas besoin de DB locale
-    println!("Démarrage de LIDEM Royale...");
-
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -29,7 +31,8 @@ fn main() {
             }),
             ..default()
         }))
+        .add_systems(Startup, (setup_deck_ui, setup_elixir_bar))
+        .add_systems(Update, (elixir_regen_system, play_card_system))
         .add_plugins(UiPlugin)
-        .add_plugins(TimerPlugin)
         .run();
 }
