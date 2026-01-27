@@ -159,3 +159,18 @@ pub async fn update_icon(
 
     Ok(())
 }
+
+/// Update user password hash
+pub async fn update_password(
+    pool: &DbPool,
+    user_id: i64,
+    password_hash: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(password_hash)
+        .bind(user_id)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(result.rows_affected() > 0)
+}
