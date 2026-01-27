@@ -3,20 +3,24 @@ mod end_game;
 mod home;
 mod loading;
 mod login;
+mod shop;
 mod settings;
 mod timer;
 pub mod components;
+mod game;
+
 
 use bevy::prelude::*;
+use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
+use shop::ShopPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
 use arena::ArenaPlugin;
 use components::navbar::NavbarPlugin;
-pub use end_game::EndGameData;
 
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -27,6 +31,7 @@ pub enum AppState {
     Home,
     EndGame,
     Arena,
+    Shop,
     Settings,
     Navbar
 }
@@ -49,6 +54,7 @@ impl Plugin for UiPlugin {
                 HomePlugin,
                 EndGamePlugin,
                 ArenaPlugin,
+                ShopPlugin,
                 SettingsPlugin,
                 TimerPlugin,
                 NavbarPlugin,

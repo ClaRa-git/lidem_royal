@@ -82,7 +82,7 @@ pub fn spawn_navbar(parent: &mut ChildBuilder, asset_server: &Res<AssetServer>) 
         ))
         //Ici pour changer le chemin pour chaques boutons
         .with_children(|navbar| {
-            spawn_button(navbar, asset_server, "images/icons/chest.png", "Shop", AppState::Loading);
+            spawn_button(navbar, asset_server, "images/icons/chest.png", "Shop", AppState::Shop);
             spawn_button(navbar, asset_server, "images/icons/swords.png", "Accueil", AppState::Home);
             spawn_button(navbar, asset_server, "images/icons/cards.png", "Decks", AppState::Home);
             spawn_button(navbar, asset_server, "images/icons/gears.png", "Paramètres", AppState::Settings);
