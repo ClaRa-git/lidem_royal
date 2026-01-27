@@ -5,6 +5,7 @@ mod loading;
 mod login;
 mod settings;
 mod timer;
+pub mod components;
 
 use bevy::prelude::*;
 use arena::ArenaPlugin;
@@ -15,6 +16,7 @@ use login::LoginPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
 
+use components::navbar::NavbarPlugin;
 pub use end_game::EndGameData;
 
 /// États de l'application
@@ -27,9 +29,9 @@ pub enum AppState {
     EndGame,
     Arena,
     Settings,
+    Navbar
 }
 
-/// Resource pour stocker le user connecté
 #[derive(Resource, Default)]
 pub struct LoggedUser {
     pub username: String,
@@ -49,7 +51,8 @@ impl Plugin for UiPlugin {
                 EndGamePlugin,
                 ArenaPlugin,
                 SettingsPlugin,
-                TimerPlugin
+                TimerPlugin,
+                NavbarPlugin,
             ));
     }
 }
