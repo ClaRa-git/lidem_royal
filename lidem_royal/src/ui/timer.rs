@@ -37,7 +37,7 @@ fn setup_timer_ui(mut commands: Commands, mut manager: ResMut<CombatManager>) {
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(10.0),
-            right: Val::Px(10.0),
+            left: Val::Px(10.0),
             padding: UiRect::all(Val::Px(10.0)),
             border: UiRect::all(Val::Px(2.0)),
             ..default()

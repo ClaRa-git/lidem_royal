@@ -6,6 +6,7 @@ mod login;
 mod settings;
 mod timer;
 pub mod components;
+mod game;
 
 use bevy::prelude::*;
 use arena::ArenaPlugin;

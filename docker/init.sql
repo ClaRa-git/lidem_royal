@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS games (
     user_deck_id BIGINT,
     opponent_deck_id BIGINT,
     status ENUM('pending', 'in_progress', 'completed', 'abandoned') NOT NULL DEFAULT 'pending',
+    is_paused BOOLEAN DEFAULT FALSE,   -- NOUVEAU : gère la pause
     winner_id BIGINT,  -- NULL for draw or incomplete match
     user_crowns TINYINT DEFAULT 0,
     opponent_crowns TINYINT DEFAULT 0,

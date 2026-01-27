@@ -187,6 +187,29 @@ pub async fn fetch_all_cards() -> Result<Vec<Card>, String> {
     Ok(cards)
 }
 
+/// Quitte une partie (demande au serveur d'abandonner/terminer la partie)
+pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/game/quit", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&GameIdRequest { game_id })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let action_response = response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(action_response)
+}
+
 /// Récupère toutes les arènes (pour cache)
 pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
     let client = get_client();
@@ -218,3 +241,29 @@ pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
 // pub async fn fetch_user_decks(token: &str) -> Result<Vec<Deck>, String>
 // pub async fn create_deck(token: &str, label: &str) -> Result<i64, String>
 // pub async fn update_deck(token: &str, deck_id: i64, cards: Vec<i64>) -> Result<(), String>
+#[derive(Serialize)]
+struct GameIdRequest {
+    game_id: i64,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GameActionResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+pub async fn pause_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/game/pause", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&GameIdRequest { game_id })    
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}
