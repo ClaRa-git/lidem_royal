@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use crate::components::{card::DeckCard, elixir::{ElixirBar, ElixirText}};
+use crate::ui::arena::ArenaScreen;
 
 #[derive(Component)]
 pub struct DeckUI;
@@ -30,6 +31,7 @@ pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
             },
             BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
             DeckUI,
+            ArenaScreen,
         ))
         .with_children(|parent| {
             // Spawn 4 cards
@@ -99,6 +101,7 @@ pub fn setup_elixir_bar(mut commands: Commands) {
             },
             BackgroundColor(Color::srgba(0.15, 0.15, 0.15, 0.9)),
             ElixirBarUI,
+            ArenaScreen,
         ))
         .with_children(|parent| {
             // Elixir fill bar
