@@ -4,6 +4,7 @@ use bevy::window::PresentMode;
 mod client;
 mod ui;
 mod components;
+mod constants; // Dossier de constantes utilisables dans tout le projet
 
 use ui::UiPlugin;
 

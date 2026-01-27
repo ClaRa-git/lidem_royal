@@ -6,6 +6,7 @@ mod login;
 mod settings;
 mod timer;
 pub mod components;
+mod collection; // Collections de cartes
 
 use bevy::prelude::*;
 use arena::ArenaPlugin;
@@ -15,6 +16,7 @@ use loading::LoadingPlugin;
 use login::LoginPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
+use collection::CollectionPlugin;
 
 
 use components::navbar::NavbarPlugin;
@@ -30,7 +32,8 @@ pub enum AppState {
     EndGame,
     Arena,
     Settings,
-    Navbar
+    Navbar,
+    Collection
 }
 
 #[derive(Resource, Default)]
@@ -54,6 +57,7 @@ impl Plugin for UiPlugin {
                 SettingsPlugin,
                 TimerPlugin,
                 NavbarPlugin,
+                CollectionPlugin,
             ));
     }
 }
