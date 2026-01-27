@@ -17,8 +17,8 @@ use settings::SettingsPlugin;
 use timer::TimerPlugin;
 
 
+
 use components::navbar::NavbarPlugin;
-pub use end_game::EndGameData;
 
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
