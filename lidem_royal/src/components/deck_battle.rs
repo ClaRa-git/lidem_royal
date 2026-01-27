@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use crate::components::{card::DeckCard, elixir::ElixirBar};
+use crate::components::{card::DeckCard, elixir::{ElixirBar, ElixirText}};
 
 #[derive(Component)]
 pub struct DeckUI;
@@ -129,6 +129,7 @@ pub fn setup_elixir_bar(mut commands: Commands) {
                     position_type: PositionType::Absolute,
                     ..default()
                 },
+                ElixirText,
             ));
         });
 }
