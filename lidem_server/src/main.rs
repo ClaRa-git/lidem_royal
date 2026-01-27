@@ -1,10 +1,11 @@
 mod database;
+mod services;
 
 use axum::{
-    extract::State,
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Json},
-    routing::post,
+    routing::{get, post},
     Router,
 };
 use database::DbPool;
@@ -47,6 +48,64 @@ struct VerifySessionResponse {
     username: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordResponse {
+    success: bool,
+    message: String,
+}
+
+// Game-related request/response structs
+#[derive(Deserialize)]
+struct CreateGameRequest {
+    user_id: i64,
+    opponent_id: Option<i64>,
+    arena_id: i64,
+    user_deck_id: Option<i64>,
+    opponent_deck_id: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct CreateGameResponse {
+    success: bool,
+    message: String,
+    game_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct CompleteGameRequest {
+    winner_id: Option<i64>,
+    user_crowns: i8,
+    opponent_crowns: i8,
+    user_trophies_change: i32,
+    opponent_trophies_change: i32,
+    duration_seconds: i32,
+    replay_data: Option<String>,
+}
+
+#[derive(Serialize)]
+struct GameResponse {
+    success: bool,
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct PaginationQuery {
+    #[serde(default = "default_limit")]
+    limit: i64,
+    #[serde(default)]
+    offset: i64,
+}
+
+fn default_limit() -> i64 {
+    10
+}
+
 #[tokio::main]
 async fn main() {
     // Charger les variables d'environnement depuis .env
@@ -68,9 +127,23 @@ async fn main() {
 
     // Routes
     let app = Router::new()
+        // Auth routes
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
+        .route("/user/change_password", post(change_password))
+        // Game data routes (for client cache)
+        .route("/cards", get(get_cards))
+        .route("/arenas", get(get_arenas))
+        // Game/match routes
+        .route("/games/create", post(create_game))
+        .route("/games/:id", get(get_game))
+        .route("/games/:id/start", post(start_game))
+        .route("/games/:id/complete", post(complete_game))
+        .route("/games/:id/abandon", post(abandon_game))
+        .route("/games/user/:user_id", get(get_user_games))
+        .route("/games/user/:user_id/active", get(get_active_game))
+        .route("/games/user/:user_id/stats", get(get_user_stats))
         .layer(cors)
         .with_state(state);
 
@@ -79,9 +152,20 @@ async fn main() {
         .unwrap();
 
     println!("✓ Serveur démarré sur http://127.0.0.1:3000");
-    println!("  - POST /register        : Créer un compte");
-    println!("  - POST /login           : Se connecter");
-    println!("  - POST /verify_session  : Vérifier un token de session");
+    println!("  - POST /register                    : Créer un compte");
+    println!("  - POST /login                       : Se connecter");
+    println!("  - POST /verify_session              : Vérifier un token de session");
+    println!("  - POST /user/change_password        : Changer le mot de passe");
+    println!("  - GET  /cards                       : Récupérer toutes les cartes");
+    println!("  - GET  /arenas                      : Récupérer toutes les arènes");
+    println!("  - POST /games/create                : Créer une partie");
+    println!("  - GET  /games/:id                   : Récupérer une partie");
+    println!("  - POST /games/:id/start             : Démarrer une partie");
+    println!("  - POST /games/:id/complete          : Terminer une partie");
+    println!("  - POST /games/:id/abandon           : Abandonner une partie");
+    println!("  - GET  /games/user/:user_id         : Récupérer l'historique d'un joueur");
+    println!("  - GET  /games/user/:user_id/active  : Récupérer la partie active");
+    println!("  - GET  /games/user/:user_id/stats   : Récupérer les stats d'un joueur");
 
     axum::serve(listener, app).await.unwrap();
 }
@@ -169,7 +253,7 @@ async fn register(
     };
 
     // Créer l'utilisateur
-    match database::create_user(&state.db, &payload.username, &password_hash).await {
+    match services::user_service::create_user(&state.db, &payload.username, &password_hash).await {
         Ok(user_id) => {
             println!(
                 "✓ Nouvel utilisateur créé: {} (ID: {})",
@@ -177,7 +261,7 @@ async fn register(
             );
 
             // Créer une session
-            let token = database::create_session(&state.db, user_id, &payload.username)
+            let token = services::session_service::create_session(&state.db, user_id, &payload.username)
                 .await
                 .ok();
 
@@ -222,7 +306,7 @@ async fn login(
     }
 
     // Récupérer l'utilisateur
-    let user = match database::get_user_by_username(&state.db, &payload.username).await {
+    let user = match services::user_service::get_user_by_username(&state.db, &payload.username).await {
         Ok(Some(u)) => u,
         Ok(None) => {
             return (
@@ -255,7 +339,7 @@ async fn login(
         println!("✓ Login réussi: {} (ID: {})", user.username, user.id);
 
         // Créer une session
-        let token = database::create_session(&state.db, user.id, &user.username)
+        let token = services::session_service::create_session(&state.db, user.id, &user.username)
             .await
             .ok();
 
@@ -286,7 +370,7 @@ async fn verify_session(
     State(state): State<AppState>,
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
-    match database::verify_session(&state.db, &payload.token).await {
+    match services::session_service::verify_session(&state.db, &payload.token).await {
         Ok(Some(username)) => (
             StatusCode::OK,
             Json(VerifySessionResponse {
@@ -299,6 +383,407 @@ async fn verify_session(
             Json(VerifySessionResponse {
                 success: false,
                 username: None,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/change_password
+async fn change_password(
+    State(state): State<AppState>,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> impl IntoResponse {
+    if payload.new_password.len() < 6 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop court (min 6 caractères)".to_string(),
+            }),
+        );
+    }
+
+    if payload.new_password.len() > 30 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop long (max 30 caractères)".to_string(),
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let password_hash = match bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST) {
+        Ok(hash) => hash,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur lors du hashage".to_string(),
+                }),
+            )
+        }
+    };
+
+    match services::user_service::update_password(&state.db, user.id, &password_hash).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(ChangePasswordResponse {
+                success: true,
+                message: "Votre mot de passe a bien été modifié".to_string(),
+            }),
+        ),
+        Ok(false) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Impossible de modifier le mot de passe".to_string(),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+            }),
+        ),
+    }
+}
+
+/// Route GET /cards - Fetch all cards (for client cache)
+async fn get_cards(State(state): State<AppState>) -> impl IntoResponse {
+    match services::card_service::get_all_cards(&state.db).await {
+        Ok(cards) => (StatusCode::OK, Json(cards)),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(Vec::new()),
+        ),
+    }
+}
+
+/// Route GET /arenas - Fetch all arenas (for client cache)
+async fn get_arenas(State(state): State<AppState>) -> impl IntoResponse {
+    match services::arena_service::get_all_arenas(&state.db).await {
+        Ok(arenas) => (StatusCode::OK, Json(arenas)),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(Vec::new()),
+        ),
+    }
+}
+
+// ==================== GAME ROUTES ====================
+
+/// Route POST /games/create - Create a new game
+async fn create_game(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateGameRequest>,
+) -> impl IntoResponse {
+    match services::game_service::create_game(
+        &state.db,
+        payload.user_id,
+        payload.opponent_id,
+        payload.arena_id,
+        payload.user_deck_id,
+        payload.opponent_deck_id,
+    )
+    .await
+    {
+        Ok(game_id) => {
+            println!("✓ Nouvelle partie créée: ID {}", game_id);
+            (
+                StatusCode::CREATED,
+                Json(CreateGameResponse {
+                    success: true,
+                    message: "Partie créée avec succès".to_string(),
+                    game_id: Some(game_id),
+                }),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(CreateGameResponse {
+                success: false,
+                message: "Erreur lors de la création de la partie".to_string(),
+                game_id: None,
+            }),
+        ),
+    }
+}
+
+/// Route GET /games/:id - Get game by ID
+async fn get_game(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match services::game_service::get_game_by_id(&state.db, id).await {
+        Ok(Some(game)) => (StatusCode::OK, Json(game)),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(services::game_service::Game {
+                id: 0,
+                user_id: 0,
+                opponent_id: None,
+                arena_id: 0,
+                user_deck_id: None,
+                opponent_deck_id: None,
+                status: "".to_string(),
+                winner_id: None,
+                user_crowns: 0,
+                opponent_crowns: 0,
+                user_trophies_change: 0,
+                opponent_trophies_change: 0,
+                duration_seconds: None,
+                replay_data: None,
+                created_at: None,
+                updated_at: None,
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(services::game_service::Game {
+                id: 0,
+                user_id: 0,
+                opponent_id: None,
+                arena_id: 0,
+                user_deck_id: None,
+                opponent_deck_id: None,
+                status: "".to_string(),
+                winner_id: None,
+                user_crowns: 0,
+                opponent_crowns: 0,
+                user_trophies_change: 0,
+                opponent_trophies_change: 0,
+                duration_seconds: None,
+                replay_data: None,
+                created_at: None,
+                updated_at: None,
+            }),
+        ),
+    }
+}
+
+/// Route POST /games/:id/start - Start a game
+async fn start_game(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match services::game_service::start_game(&state.db, id).await {
+        Ok(_) => {
+            println!("✓ Partie {} démarrée", id);
+            (
+                StatusCode::OK,
+                Json(GameResponse {
+                    success: true,
+                    message: "Partie démarrée".to_string(),
+                }),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(GameResponse {
+                success: false,
+                message: "Erreur lors du démarrage de la partie".to_string(),
+            }),
+        ),
+    }
+}
+
+/// Route POST /games/:id/complete - Complete a game with results
+async fn complete_game(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<CompleteGameRequest>,
+) -> impl IntoResponse {
+    match services::game_service::complete_game(
+        &state.db,
+        id,
+        payload.winner_id,
+        payload.user_crowns,
+        payload.opponent_crowns,
+        payload.user_trophies_change,
+        payload.opponent_trophies_change,
+        payload.duration_seconds,
+        payload.replay_data.as_deref(),
+    )
+    .await
+    {
+        Ok(_) => {
+            println!("✓ Partie {} terminée", id);
+            (
+                StatusCode::OK,
+                Json(GameResponse {
+                    success: true,
+                    message: "Partie terminée".to_string(),
+                }),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(GameResponse {
+                success: false,
+                message: "Erreur lors de la fin de la partie".to_string(),
+            }),
+        ),
+    }
+}
+
+/// Route POST /games/:id/abandon - Abandon a game
+async fn abandon_game(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match services::game_service::abandon_game(&state.db, id).await {
+        Ok(_) => {
+            println!("✓ Partie {} abandonnée", id);
+            (
+                StatusCode::OK,
+                Json(GameResponse {
+                    success: true,
+                    message: "Partie abandonnée".to_string(),
+                }),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(GameResponse {
+                success: false,
+                message: "Erreur lors de l'abandon de la partie".to_string(),
+            }),
+        ),
+    }
+}
+
+/// Route GET /games/user/:user_id - Get all games for a user (with pagination)
+async fn get_user_games(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+    Query(pagination): Query<PaginationQuery>,
+) -> impl IntoResponse {
+    match services::game_service::get_user_games(
+        &state.db,
+        user_id,
+        pagination.limit,
+        pagination.offset,
+    )
+    .await
+    {
+        Ok(games) => (StatusCode::OK, Json(games)),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
+    }
+}
+
+/// Route GET /games/user/:user_id/active - Get active game for a user
+async fn get_active_game(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+) -> impl IntoResponse {
+    match services::game_service::get_active_game(&state.db, user_id).await {
+        Ok(Some(game)) => (StatusCode::OK, Json(game)),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(services::game_service::Game {
+                id: 0,
+                user_id: 0,
+                opponent_id: None,
+                arena_id: 0,
+                user_deck_id: None,
+                opponent_deck_id: None,
+                status: "".to_string(),
+                winner_id: None,
+                user_crowns: 0,
+                opponent_crowns: 0,
+                user_trophies_change: 0,
+                opponent_trophies_change: 0,
+                duration_seconds: None,
+                replay_data: None,
+                created_at: None,
+                updated_at: None,
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(services::game_service::Game {
+                id: 0,
+                user_id: 0,
+                opponent_id: None,
+                arena_id: 0,
+                user_deck_id: None,
+                opponent_deck_id: None,
+                status: "".to_string(),
+                winner_id: None,
+                user_crowns: 0,
+                opponent_crowns: 0,
+                user_trophies_change: 0,
+                opponent_trophies_change: 0,
+                duration_seconds: None,
+                replay_data: None,
+                created_at: None,
+                updated_at: None,
+            }),
+        ),
+    }
+}
+
+/// Route GET /games/user/:user_id/stats - Get user game statistics
+async fn get_user_stats(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+) -> impl IntoResponse {
+    match services::game_service::get_user_stats(&state.db, user_id).await {
+        Ok(stats) => (StatusCode::OK, Json(stats)),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(services::game_service::GameStats {
+                total_games: 0,
+                wins: 0,
+                losses: 0,
+                draws: 0,
             }),
         ),
     }
