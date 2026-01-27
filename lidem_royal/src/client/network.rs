@@ -369,3 +369,19 @@ pub async fn pause_game(game_id: i64, token: &str) -> Result<GameActionResponse,
         .await
         .map_err(|e| format!("Erreur parsing: {}", e))
 }
+
+pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/game/quit", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&GameIdRequest { game_id })    
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}

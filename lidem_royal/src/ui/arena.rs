@@ -5,11 +5,12 @@ use crate::ui::timer::CombatManager;
 
 /* ===================== Components ===================== */
 
-use crate::components::{
-    deck_battle::{setup_deck_ui, setup_elixir_bar},
-    elixir::elixir_regen_system,
-    game::play_card_system,
-};
+// Imports inutilisés - commentés pour éviter les warnings
+// use crate::components::{
+//     deck_battle::{setup_deck_ui, setup_elixir_bar},
+//     elixir::elixir_regen_system,
+//     game::play_card_system,
+// };
 
 
 // Constantes de la grille
