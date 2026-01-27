@@ -3,6 +3,7 @@ mod home;
 mod loading;
 mod login;
 mod arena;
+pub mod components;
 
 use bevy::prelude::*;
 use end_game::EndGamePlugin;
@@ -10,7 +11,7 @@ use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
 use arena::ArenaPlugin;
-
+use components::navbar::NavbarPlugin;
 pub use end_game::EndGameData;
 
 /// États de l'application
@@ -22,6 +23,7 @@ pub enum AppState {
     Home,
     EndGame,
     Arena,
+    Navbar
 }
 
 #[derive(Resource, Default)]
