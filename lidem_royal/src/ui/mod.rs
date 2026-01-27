@@ -17,8 +17,6 @@ use login::LoginPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
 
-
-
 use components::navbar::NavbarPlugin;
 
 /// États de l'application
