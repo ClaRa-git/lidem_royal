@@ -14,7 +14,7 @@ use loading::LoadingPlugin;
 use login::LoginPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
-
+use arena::ArenaPlugin;
 use components::navbar::NavbarPlugin;
 pub use end_game::EndGameData;
 
