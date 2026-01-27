@@ -1,0 +1,13 @@
+# Optimisations de compilation pour Bevy
+# Sur macOS, on utilise le linker par défaut qui est déjà rapide
+# Pour Linux, décommente la ligne mold ci-dessous
+
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-ld64"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-ld64"]
