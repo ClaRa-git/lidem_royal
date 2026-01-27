@@ -3,7 +3,6 @@ mod end_game;
 mod home;
 mod loading;
 mod login;
-mod arena;
 mod settings;
 mod timer;
 
@@ -13,7 +12,6 @@ use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
-use arena::ArenaPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
 
