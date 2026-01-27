@@ -240,15 +240,15 @@ pub struct Card {
     pub id: i64,
     pub label: String,
     pub max_level: i32,
-    pub range: Option<f64>,
+    pub range: Option<f32>,
     pub damage: Option<i32>,
     pub health: Option<i32>,
     pub level: i32,
-    pub movement_speed: Option<f64>,
-    pub attack_speed: Option<f64>,
+    pub movement_speed: Option<f32>,
+    pub attack_speed: Option<f32>,
     pub elixir_cost: i32,
-    pub life_time: Option<f64>,
-    pub radius: Option<f64>,
+    pub life_time: Option<f32>,
+    pub radius: Option<f32>,
     #[serde(rename = "type")]
     pub card_type: String,
     pub rarity: String,
@@ -285,13 +285,17 @@ pub async fn fetch_all_cards() -> Result<Vec<Card>, String> {
     Ok(cards)
 }
 
-/// Quitte une partie (demande au serveur d'abandonner/terminer la partie)
-pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+/// Récupère les cartes filtrées par type pour le shop
+pub async fn fetch_cards_by_type(card_type: Option<String>) -> Result<Vec<Card>, String> {
     let client = get_client();
+    let url = if let Some(ct) = card_type {
+        format!("{}/cards?type={}", SERVER_URL, ct)
+    } else {
+        format!("{}/cards", SERVER_URL)
+    };
+    
     let response = client
-        .post(format!("{}/game/quit", SERVER_URL))
-        .header("Authorization", format!("Bearer {}", token))
-        .json(&GameIdRequest { game_id })
+        .get(&url)
         .send()
         .await
         .map_err(|e| format!("Erreur réseau: {}", e))?;
@@ -300,12 +304,12 @@ pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, 
         return Err(format!("Server error: {}", response.status()));
     }
 
-    let action_response = response
-        .json::<GameActionResponse>()
+    let cards: Vec<Card> = response
+        .json()
         .await
-        .map_err(|e| format!("Erreur parsing: {}", e))?;
+        .map_err(|e| format!("Erreur JSON: {}", e))?;
 
-    Ok(action_response)
+    Ok(cards)
 }
 
 /// Récupère toutes les arènes (pour cache)
