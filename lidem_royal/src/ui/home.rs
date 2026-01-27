@@ -12,6 +12,7 @@ impl Plugin for HomePlugin {
                 Update,
                 (
                     handle_logout_button,
+                    handle_settings_button,
                     handle_play_button,
                 )
                     .run_if(in_state(AppState::Home)),
@@ -28,6 +29,9 @@ struct LogoutButton;
 
 #[derive(Component)]
 struct PlayButton;
+
+#[derive(Component)]
+struct SettingsButton;
 
 type LogoutButtonQuery<'w, 's> = Query<
     'w,
@@ -106,6 +110,33 @@ fn setup_home_ui(
             Button,
             Node {
                 position_type: PositionType::Absolute,
+                right: Val::Px(20.0),
+                top: Val::Px(70.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
+            HomeScreen,
+            SettingsButton,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new("Paramètres"),
+                TextFont {
+                    font_size: 16.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+
+    // Bouton central: Aller à l'arène
+    // A retirer ou modifier
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 left: Val::Percent(40.0),
@@ -139,8 +170,53 @@ fn handle_logout_button(
                 logged_user.username.clear();
                 next_state.set(AppState::Login);
             }
-            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
-            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
+            Interaction::Hovered => {
+                *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3));
+            }
+            Interaction::None => {
+                *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2));
+            }
+        }
+    }
+}
+
+fn handle_settings_button(
+    mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<SettingsButton>)>,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    for (interaction, mut color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
+                next_state.set(AppState::Settings);
+            }
+            Interaction::Hovered => {
+                *color = BackgroundColor(Color::srgb(0.3, 0.7, 1.0));
+            }
+            Interaction::None => {
+                *color = BackgroundColor(Color::srgb(0.2, 0.6, 0.9));
+            }
+        }
+    }
+}
+
+// A modifier ou retirer
+fn handle_play_button(
+    mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<PlayButton>)>,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    for (interaction, mut color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
+                next_state.set(AppState::Settings);
+            }
+            Interaction::Hovered => {
+                *color = BackgroundColor(Color::srgb(0.3, 0.7, 1.0));
+            }
+            Interaction::None => {
+                *color = BackgroundColor(Color::srgb(0.2, 0.6, 0.9));
+            }
         }
     }
 }
