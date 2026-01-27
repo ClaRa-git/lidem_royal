@@ -1,17 +1,21 @@
+mod arena;
 mod end_game;
 mod home;
 mod loading;
 mod login;
 mod arena;
 mod settings;
+mod timer;
 
 use bevy::prelude::*;
+use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
 use arena::ArenaPlugin;
 use settings::SettingsPlugin;
+use timer::TimerPlugin;
 
 pub use end_game::EndGameData;
 
@@ -47,6 +51,7 @@ impl Plugin for UiPlugin {
                 EndGamePlugin,
                 ArenaPlugin,
                 SettingsPlugin,
+                TimerPlugin
             ));
     }
 }
