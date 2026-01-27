@@ -8,12 +8,14 @@ mod timer;
 pub mod components;
 
 use bevy::prelude::*;
+use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
+
 
 use components::navbar::NavbarPlugin;
 pub use end_game::EndGameData;
