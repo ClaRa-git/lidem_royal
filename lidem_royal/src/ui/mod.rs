@@ -3,12 +3,10 @@ mod end_game;
 mod home;
 mod loading;
 mod login;
-mod arena;
 mod settings;
 mod timer;
 
 use bevy::prelude::*;
-use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
