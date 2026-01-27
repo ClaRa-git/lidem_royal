@@ -3,6 +3,7 @@ mod home;
 mod loading;
 mod login;
 mod arena;
+pub mod profile;
 
 use bevy::prelude::*;
 use end_game::EndGamePlugin;
