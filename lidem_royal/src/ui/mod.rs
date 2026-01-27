@@ -7,6 +7,7 @@ mod shop;
 mod settings;
 mod timer;
 pub mod components;
+mod game;
 
 
 use bevy::prelude::*;
@@ -18,8 +19,6 @@ use login::LoginPlugin;
 use shop::ShopPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
-
-
 
 use components::navbar::NavbarPlugin;
 
