@@ -47,6 +47,21 @@ echo "📋 [START] Logs d'initialisation:"
 docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | tail -10 || true
 
 # =========================
+# 2.5) Charger les fixtures
+# =========================
+if [ -f "docker/fixtures.sql" ]; then
+  echo "📦 [START] Chargement des fixtures..."
+  docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game < docker/fixtures.sql
+  if [ $? -eq 0 ]; then
+    echo "✅ [START] Fixtures chargées avec succès"
+  else
+    echo "⚠️  [START] Erreur lors du chargement des fixtures (peut-être déjà chargées)"
+  fi
+else
+  echo "⚠️  [START] Fichier fixtures.sql introuvable, skip"
+fi
+
+# =========================
 # 3) Lancer serveur (background)
 # =========================
 echo "🔧 [START] Lancement du serveur..."

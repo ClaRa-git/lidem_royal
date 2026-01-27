@@ -112,15 +112,15 @@ pub struct Card {
     pub id: i64,
     pub label: String,
     pub max_level: i32,
-    pub range: Option<f64>,
+    pub range: Option<f32>,
     pub damage: Option<i32>,
     pub health: Option<i32>,
     pub level: i32,
-    pub movement_speed: Option<f64>,
-    pub attack_speed: Option<f64>,
+    pub movement_speed: Option<f32>,
+    pub attack_speed: Option<f32>,
     pub elixir_cost: i32,
-    pub life_time: Option<f64>,
-    pub radius: Option<f64>,
+    pub life_time: Option<f32>,
+    pub radius: Option<f32>,
     #[serde(rename = "type")]
     pub card_type: String,
     pub rarity: String,
@@ -153,6 +153,33 @@ pub async fn fetch_all_cards() -> Result<Vec<Card>, String> {
         .json::<Vec<Card>>()
         .await
         .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(cards)
+}
+
+/// Récupère les cartes filtrées par type pour le shop
+pub async fn fetch_cards_by_type(card_type: Option<String>) -> Result<Vec<Card>, String> {
+    let client = get_client();
+    let url = if let Some(ct) = card_type {
+        format!("{}/cards?type={}", SERVER_URL, ct)
+    } else {
+        format!("{}/cards", SERVER_URL)
+    };
+    
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let cards: Vec<Card> = response
+        .json()
+        .await
+        .map_err(|e| format!("Erreur JSON: {}", e))?;
 
     Ok(cards)
 }
