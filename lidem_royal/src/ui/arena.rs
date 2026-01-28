@@ -576,6 +576,7 @@ fn handle_button_clicks(
 /* ===================== Quit Popup ===================== */
 
 fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     commands
         .spawn((
             Node {
@@ -608,6 +609,7 @@ fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
                     popup.spawn((
                         Text::new("Êtes-vous sûr de vouloir quitter votre partie ?"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 20.0,
                             ..default()
                         },
@@ -627,13 +629,13 @@ fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
                                 buttons,
                                 "Oui",
                                 ConfirmQuitButton,
-                                asset_server,
+                                &font,
                             );
                             spawn_popup_button(
                                 buttons,
                                 "Non",
                                 CancelQuitButton,
-                                asset_server,
+                                &font,
                             );
                         });
                 });
@@ -644,7 +646,7 @@ fn spawn_popup_button<C: Component>(
     parent: &mut ChildBuilder,
     label: &str,
     component: C,
-    _asset_server: &Res<AssetServer>,
+    font: &Handle<Font>,
 ) {
     parent
         .spawn((
@@ -663,6 +665,7 @@ fn spawn_popup_button<C: Component>(
             b.spawn((
                 Text::new(label),
                 TextFont {
+                    font: font.clone(),
                     font_size: 18.0,
                     ..default()
                 },

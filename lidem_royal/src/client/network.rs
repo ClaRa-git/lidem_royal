@@ -205,6 +205,52 @@ pub async fn set_avatar_preset(token: String, filename: String) -> Result<SetAva
         .map_err(|e| format!("Erreur parsing: {}", e))
 }
 
+#[derive(Serialize)]
+struct UploadAvatarRequest {
+    token: String,
+    image_data: String,
+    filename: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct UploadAvatarResponse {
+    pub success: bool,
+    pub message: String,
+    pub icon_url: Option<String>,
+}
+
+/// Upload a custom avatar image (base64 encoded)
+pub async fn upload_avatar(token: String, image_bytes: Vec<u8>, filename: String) -> Result<UploadAvatarResponse, String> {
+    use base64::Engine;
+    
+    let image_data = base64::engine::general_purpose::STANDARD.encode(&image_bytes);
+    
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/avatar_upload", SERVER_URL))
+        .json(&UploadAvatarRequest { token, image_data, filename })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("Erreur lecture: {}", e))?;
+
+    if !status.is_success() {
+        return Err(format!("Erreur serveur: {} {}", status, body.trim()));
+    }
+
+    if body.trim().is_empty() {
+        return Err("Réponse serveur vide".to_string());
+    }
+
+    serde_json::from_str::<UploadAvatarResponse>(&body)
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}
+
 /// Télécharge une image depuis un URL
 pub async fn fetch_image_bytes(url: String) -> Result<Vec<u8>, String> {
     let client = get_client();
