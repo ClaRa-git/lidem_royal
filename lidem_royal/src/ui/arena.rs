@@ -17,6 +17,11 @@ pub const GRID_ROWS: usize = 88;        // Nombre de lignes
 const GRID_LINE_WIDTH: f32 = 1.0;       // Épaisseur des lignes de la grille
 const GRID_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.5); // Couleur des lignes (blanc semi-transparent)
 
+// Health bar sizing (modifiable)
+const HEALTH_BAR_WIDTH: f32 = 20.0;
+const HEALTH_BAR_HEIGHT: f32 = 4.0;
+const HEALTH_BAR_Y_OFFSET: f32 = 22.0;
+
 // Zone de jeu (en pourcentage de l'écran) - À ajuster selon votre image
 const PLAY_AREA_LEFT: f32 = 0.33;       // 10% depuis la gauche
 const PLAY_AREA_RIGHT: f32 = 0.63;      // 90% depuis la gauche (donc 80% de largeur)
@@ -900,10 +905,10 @@ fn spawn_troop_system(
             parent.spawn((
                 Sprite {
                     color: Color::srgba(0.15, 0.15, 0.15, 1.0),
-                    custom_size: Some(Vec2::new(40.0, 6.0)),
+                    custom_size: Some(Vec2::new(HEALTH_BAR_WIDTH, HEALTH_BAR_HEIGHT)),
                     ..Default::default()
                 },
-                Transform::from_xyz(0.0, 28.0, 1.0),
+                Transform::from_xyz(0.0, HEALTH_BAR_Y_OFFSET, 1.0),
                 Visibility::Visible,
                 HealthBarBg,
             ));
@@ -912,10 +917,10 @@ fn spawn_troop_system(
             parent.spawn((
                 Sprite {
                     color: Color::srgba(0.2, 0.6, 1.0, 1.0),
-                    custom_size: Some(Vec2::new(40.0, 6.0)),
+                    custom_size: Some(Vec2::new(HEALTH_BAR_WIDTH, HEALTH_BAR_HEIGHT)),
                     ..Default::default()
                 },
-                Transform::from_xyz(0.0, 28.0, 2.0),
+                Transform::from_xyz(0.0, HEALTH_BAR_Y_OFFSET, 2.0),
                 Visibility::Visible,
                 HealthBarFg,
             ));
@@ -982,8 +987,8 @@ fn update_health_bars_system(
 
         for &child in children.iter() {
             if let Ok((mut sprite, mut transform)) = fg_query.get_mut(child) {
-                let full_width = 40.0;
-                let height = 6.0;
+                let full_width = HEALTH_BAR_WIDTH;
+                let height = HEALTH_BAR_HEIGHT;
                 let new_width = full_width * pct;
                 sprite.custom_size = Some(Vec2::new(new_width, height));
 
