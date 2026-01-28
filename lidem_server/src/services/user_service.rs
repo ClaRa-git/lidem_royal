@@ -130,6 +130,19 @@ pub async fn update_level(
     Ok(())
 }
 
+pub async fn set_cooks(
+    pool: &DbPool,
+    user_id: i64,
+    amount: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET cooks = ? WHERE id = ?")
+        .bind(amount)
+        .bind(user_id)
+        .execute(pool.as_ref())
+        .await?;
+    Ok(())
+}
+
 /// Update user currency (cooks)
 pub async fn update_cooks(
     pool: &DbPool,
