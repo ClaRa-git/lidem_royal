@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
-    icon_url VARCHAR(500),
+    icon_url VARCHAR(500) DEFAULT '/download_avatar/soldat.png',
     trophies INT DEFAULT 0,
     best_trophies INT DEFAULT 0,
     level INT DEFAULT 1,
