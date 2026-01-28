@@ -92,9 +92,11 @@ pub fn play_card_system(
 
                         // Rotate hand/deck and replace UI slot with next card from deck (if any)
                         if let Some(pos) = hand.cards.iter().position(|c| c.id == card.id) {
-                            // create a replacement card (allow duplicates)
-                            let new_id = fastrand::usize(..super::deck_battle::CARD_IMAGES.len());
-                            let replacement = DeckCard::new(new_id);
+                            // create a replacement card (allow duplicates) from the shared CardData list
+                            let cards_list = super::deck_battle::CardData::get_test_cards();
+                            let new_idx = fastrand::usize(..cards_list.len());
+                            let new_card = &cards_list[new_idx];
+                            let replacement = DeckCard::new(new_card.id);
 
                             // replace hand slot with the new card
                             if pos < hand.cards.len() {
@@ -104,9 +106,9 @@ pub fn play_card_system(
                             }
 
                             // update the clicked entity's DeckCard and image to show new card
-                            card.id = new_id;
+                            card.id = new_card.id;
                             if let Some(mut image) = image_opt {
-                                image.image = asset_server.load(super::deck_battle::CARD_IMAGES[new_id]);
+                                image.image = asset_server.load(format!("cards/{}.png", new_card.troop_id));
                             }
                         }
 

@@ -7,15 +7,15 @@ pub struct Card {
     pub id: i64,
     pub label: String,
     pub max_level: i32,
-    pub range: Option<f64>,
+    pub range: Option<f32>,
     pub damage: Option<i32>,
     pub health: Option<i32>,
     pub level: i32,
-    pub movement_speed: Option<f64>,
-    pub attack_speed: Option<f64>,
+    pub movement_speed: Option<f32>,
+    pub attack_speed: Option<f32>,
     pub elixir_cost: i32,
-    pub life_time: Option<f64>,
-    pub radius: Option<f64>,
+    pub life_time: Option<f32>,
+    pub radius: Option<f32>,
     #[serde(rename = "type")]
     pub card_type: String,
     pub rarity: String,
@@ -65,6 +65,26 @@ pub async fn get_card_by_id(pool: &DbPool, card_id: i64) -> Result<Option<Card>,
     .await?;
 
     Ok(card)
+}
+
+/// Get cards by type
+pub async fn get_cards_by_type(
+    pool: &DbPool,
+    card_type: &str,
+) -> Result<Vec<Card>, sqlx::Error> {
+    let cards = sqlx::query_as::<_, Card>(
+        "SELECT id, label, max_level, `range`, damage, health, level,
+                movement_speed, attack_speed, elixir_cost, life_time, radius,
+                type as card_type, rarity, icon_path
+         FROM cards
+         WHERE type = ?
+         ORDER BY elixir_cost, label"
+    )
+    .bind(card_type)
+    .fetch_all(pool.as_ref())
+    .await?;
+
+    Ok(cards)
 }
 
 /// Get cards by rarity

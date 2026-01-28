@@ -1,8 +1,9 @@
 use bevy::prelude::*;
 use bevy::time::{Timer, TimerMode};
-use crate::components::{card::DeckCard, elixir::{ElixirBar, ElixirText}};
-use crate::components::game::{Deck, Hand};
+use crate::components::{card::DeckCard, elixir::{ElixirBar, ElixirText}, game::{Deck, Hand}};
 use bevy::hierarchy::Parent;
+use crate::ui::arena::ArenaScreen;
+
 
 #[derive(Component)]
 pub struct DeckUI;
@@ -10,81 +11,183 @@ pub struct DeckUI;
 #[derive(Component)]
 pub struct ElixirBarUI;
 
+// Card data structure (used by deck UI)
+pub struct CardData {
+    pub id: usize,
+    pub name: String,
+    pub cost: f32,
+    pub troop_id: String,
+}
 
-pub const CARD_IMAGES: [&str; 4] = [
-    "cards/DogCard.png",
-    "cards/UnicornCard.png",
-    "cards/GreenSolderCard.png",
-    "cards/NormalSolderCard.png", // Example 5th card
-];
+impl CardData {
+    pub fn get_test_cards() -> Vec<Self> {
+        vec![
+            CardData {
+                id: 0,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 1,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+            CardData {
+                id: 2,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 3,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+        ]
+    }
+}
+
+// Card image constant removed — using `CardData` entries for image paths.
 
 #[derive(Component)]
 pub struct CooldownOverlay;
 
 pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let cards = CardData::get_test_cards();
+
     // Parent container for the deck
     commands
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Px(150.0),
+                height: Val::Px(180.0),
                 position_type: PositionType::Absolute,
                 bottom: Val::Px(0.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                column_gap: Val::Px(15.0),
+                padding: UiRect::all(Val::Px(10.0)),
                 ..default()
             },
+            BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.9)),
             DeckUI,
+            ArenaScreen,
         ))
         .with_children(|parent| {
-            // Deck background wrapper: we'll place an ImageBundle as background
-            // and the card container on top so cards render inside the frame.
+            // Deck background image centered
+            parent.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(150.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                ImageNode { image: asset_server.load("images/backgrounds/DeckBackground.png"), ..default() },
+                ZIndex(0),
+            ));
+
+            // Card frames on top of the background
             parent
                 .spawn((
                     Node {
-                        width: Val::Percent(50.0), // background wrapper width
-                        height: Val::Percent(100.0),
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(150.0),
                         position_type: PositionType::Absolute,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(20.0),
                         ..default()
                     },
+                    ZIndex(1),
                 ))
-                .with_children(|bg_parent| {
-                    // Background image (absolute, fills wrapper)
-                    bg_parent.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        ImageNode { image: asset_server.load("images/backgrounds/DeckBackground.png"), ..default() },
-                        ZIndex(0),
-                    ));
+                .with_children(|cards_parent| {
+                    // Spawn 4 cards
+                    for card_data in cards.iter() {
+                        cards_parent
+                            .spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(80.0),
+                                    height: Val::Px(90.0),
+                                    border: UiRect::all(Val::Px(3.0)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BorderColor(Color::srgb(0.8, 0.6, 0.2)),
+                                BackgroundColor(Color::srgb(0.15, 0.15, 0.2)),
+                                DeckCard::new(card_data.id),
+                            ))
+                            .with_children(|card| {
+                                // === TROOP IMAGE (background - full size) ===
+                                card.spawn((
+                                    ImageNode { image: asset_server.load(format!("troops/{}.png", card_data.troop_id)), ..default() },
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        width: Val::Percent(100.0),
+                                        height: Val::Percent(100.0),
+                                        ..default()
+                                    },
+                                ));
 
-                    // Card container inside the wrapper (on top of background)
-                    bg_parent
-                        .spawn((
-                            Node {
-                                width: Val::Percent(100.0), // fill wrapper
-                                height: Val::Percent(100.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(10.0),
-                                ..default()
-                            },
-                            ZIndex(1),
-                        ))
-                        .with_children(|cards_parent| {
-                            for i in 0..CARD_IMAGES.len() {
-                                spawn_card(cards_parent, i, &asset_server);
-                            }
-                        });
+                                // === PLACEHOLDER IMAGE (overlay with frame) ===
+                                card.spawn((
+                                    ImageNode { image: asset_server.load("cards/placeholder.png"), ..default() },
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        width: Val::Percent(100.0),
+                                        height: Val::Percent(100.0),
+                                        ..default()
+                                    },
+                                ));
+
+                                // === ELIXIR COST TEXT (on the drop in placeholder) ===
+                                card.spawn((
+                                    Text::new(format!("{}", card_data.cost as i32)),
+                                    TextFont {
+                                        font_size: 20.0,
+                                        ..default()
+                                    },
+                                    TextColor(Color::WHITE),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(7.0),
+                                        top: Val::Px(2.0),
+                                        ..default()
+                                    },
+                                ));
+
+                                // === TROOP NAME TEXT (on yellow band in placeholder) ===
+                                card.spawn((
+                                    Text::new(card_data.name.clone()),
+                                    TextFont {
+                                        font_size: 8.0,
+                                        ..default()
+                                    },
+                                    TextColor(Color::BLACK),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        bottom: Val::Px(20.0),
+                                        left: Val::Px(25.0),
+                                        width: Val::Percent(100.0),
+                                        justify_content: JustifyContent::Center,
+                                        ..default()
+                                    },
+                                ));
+                            });
+                    }
                 });
         });
 
     // Initialize Deck and Hand resources so game systems can access them
     // Create a deck with one card per image and an initial hand of up to 4 cards
-    let mut all_cards: Vec<DeckCard> = (0..CARD_IMAGES.len()).map(|i| DeckCard::new(i)).collect();
+    let cards_list = CardData::get_test_cards();
+    let mut all_cards: Vec<DeckCard> = cards_list.iter().map(|c| DeckCard::new(c.id)).collect();
 
     // Draw first 4 cards into hand and keep the rest in the deck
     let mut hand_cards: Vec<DeckCard> = Vec::new();
@@ -104,7 +207,7 @@ pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
 // Helper function to spawn a card
 fn spawn_card(
     parent: &mut ChildBuilder,
-    id: usize,
+    card: &CardData,
     asset_server: &Res<AssetServer>,
 ) {
     let mut card_ec = parent.spawn((
@@ -120,13 +223,13 @@ fn spawn_card(
         },
         BorderColor(Color::srgb(0.8, 0.6, 0.2)),
         BackgroundColor(Color::WHITE),
-        DeckCard::new(id),
-        ImageNode { image: asset_server.load(CARD_IMAGES[id]), ..default() },
+        DeckCard::new(card.id),
+        ImageNode { image: asset_server.load(format!("cards/{}.png", card.troop_id)), ..default() },
     ));
 
-    card_ec.with_children(|card| {
+    card_ec.with_children(|child| {
         // Spawn cooldown overlay as child (will be matched by Parent in systems)
-        card.spawn((
+        child.spawn((
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -139,7 +242,7 @@ fn spawn_card(
         ));
 
         // Spawn cost badge
-        card.spawn((
+        child.spawn((
             Node {
                 width: Val::Px(30.0),
                 height: Val::Px(30.0),
@@ -153,7 +256,7 @@ fn spawn_card(
         ))
         .with_children(|text: &mut ChildBuilder| {
             text.spawn((
-                Text::new(format!("{}", id + 1)),
+                Text::new(format!("{}", card.id + 1)),
                 TextFont { font_size: 20.0, ..default() },
                 TextColor(Color::WHITE),
             ));
@@ -205,7 +308,7 @@ pub fn deck_cooldown_system(
             for (parent, mut node, mut vis, mut bg) in overlays.iter_mut() {
                 if parent.get() == card_entity {
                     // show overlay while not enough elixir
-                    if elixir_current < target {
+                        if elixir_current < target {
                         *vis = Visibility::Visible;
                         // change overlay color to indicate blocked state
                         *bg = BackgroundColor(Color::srgba(0.2, 0.2, 0.8, 0.6));
@@ -217,10 +320,12 @@ pub fn deck_cooldown_system(
                         card.blocked_until_elixir = None;
                         // reset overlay color
                         *bg = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6));
-                        let new_id = fastrand::usize(..CARD_IMAGES.len());
-                        card.id = new_id;
+                        let cards_list = CardData::get_test_cards();
+                        let new_idx = fastrand::usize(..cards_list.len());
+                        let new_card = &cards_list[new_idx];
+                        card.id = new_card.id;
                         if let Some(mut image) = image_opt {
-                            image.image = asset_server.load(CARD_IMAGES[new_id]);
+                            image.image = asset_server.load(format!("cards/{}.png", new_card.troop_id));
                         }
                     }
                     break;
@@ -239,8 +344,6 @@ pub fn deck_cooldown_system(
 }
 
 
-
-
 pub fn setup_elixir_bar(mut commands: Commands) {
     commands
         .spawn((
@@ -248,7 +351,7 @@ pub fn setup_elixir_bar(mut commands: Commands) {
                 width: Val::Percent(100.0),
                 height: Val::Px(40.0),
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(150.0),
+                bottom: Val::Px(200.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 padding: UiRect::all(Val::Px(10.0)),
@@ -256,6 +359,7 @@ pub fn setup_elixir_bar(mut commands: Commands) {
             },
             BackgroundColor(Color::srgba(0.15, 0.15, 0.15, 0.9)),
             ElixirBarUI,
+            ArenaScreen,
         ))
         .with_children(|parent| {
             // Elixir fill bar
