@@ -406,8 +406,10 @@ fn setup_settings_ui(
     mut images: ResMut<Assets<Image>>,
     avatar_preset_list_channel: Res<AvatarPresetListChannel>,
     avatar_remote_load_channel: Res<AvatarRemoteLoadChannel>,
+    asset_server: Res<AssetServer>,
     audio_settings_channel: Res<AudioSettingsChannel>,
 ) {
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     println!("[SETTINGS] LoggedUser.avatar_path actuel: '{}'", logged_user.avatar_path);
     settings_state.username_input = logged_user.username.clone();
     settings_state.avatar_path_input = logged_user.avatar_path.clone();
@@ -481,6 +483,7 @@ fn setup_settings_ui(
             parent.spawn((
                 Text::new("Paramètres"),
                 TextFont {
+                    font: font.clone(),
                     font_size: 48.0,
                     ..default()
                 },
@@ -494,6 +497,7 @@ fn setup_settings_ui(
             parent.spawn((
                 Text::new("Profil"),
                 TextFont {
+                    font: font.clone(),
                     font_size: 24.0,
                     ..default()
                 },
@@ -506,6 +510,7 @@ fn setup_settings_ui(
 
             spawn_input_row(
                 parent,
+                &font,
                 "Pseudo",
                 InputField::Username,
                 InputText::Username,
@@ -514,6 +519,7 @@ fn setup_settings_ui(
             parent.spawn((
                 Text::new("Avatar"),
                 TextFont {
+                    font: font.clone(),
                     font_size: 18.0,
                     ..default()
                 },
@@ -524,10 +530,11 @@ fn setup_settings_ui(
                 },
             ));
 
-            spawn_avatar_picker(parent, settings_state.avatar_handle.clone());
+            spawn_avatar_picker(parent, &font, settings_state.avatar_handle.clone());
 
             spawn_input_row(
                 parent,
+                &font,
                 "Modifier le mot de passe",
                 InputField::Password,
                 InputText::Password,
@@ -536,6 +543,7 @@ fn setup_settings_ui(
             parent.spawn((
                 Text::new("Audio"),
                 TextFont {
+                    font: font.clone(),
                     font_size: 24.0,
                     ..default()
                 },
@@ -546,8 +554,8 @@ fn setup_settings_ui(
                 },
             ));
 
-            spawn_volume_controls(parent, "Musique", AudioChannel::Music);
-            spawn_volume_controls(parent, "Effets", AudioChannel::Sfx);
+            spawn_volume_controls(parent, &font, "Musique", AudioChannel::Music);
+            spawn_volume_controls(parent, &font, "Effets", AudioChannel::Sfx);
 
             parent
                 .spawn((
@@ -565,6 +573,7 @@ fn setup_settings_ui(
                     button.spawn((
                         Text::new("Enregistrer"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 18.0,
                             ..default()
                         },
@@ -588,6 +597,7 @@ fn setup_settings_ui(
                     button.spawn((
                         Text::new("Retour"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 18.0,
                             ..default()
                         },
@@ -598,6 +608,7 @@ fn setup_settings_ui(
             parent.spawn((
                 Text::new(""),
                 TextFont {
+                    font: font.clone(),
                     font_size: 16.0,
                     ..default()
                 },
@@ -656,6 +667,7 @@ fn setup_settings_ui(
                             header.spawn((
                                 Text::new("Choisir un avatar"),
                                 TextFont {
+                                    font: font.clone(),
                                     font_size: 18.0,
                                     ..default()
                                 },
@@ -678,6 +690,7 @@ fn setup_settings_ui(
                                     button.spawn((
                                         Text::new("Fermer"),
                                         TextFont {
+                                            font: font.clone(),
                                             font_size: 12.0,
                                             ..default()
                                         },
@@ -722,6 +735,7 @@ fn setup_settings_ui(
                             button.spawn((
                                 Text::new("Choisir depuis un fichier..."),
                                 TextFont {
+                                    font: font.clone(),
                                     font_size: 16.0,
                                     ..default()
                                 },
@@ -737,6 +751,7 @@ fn setup_settings_ui(
 /// Ajoute une ligne de saisie (label + champ interactif).
 fn spawn_input_row(
     parent: &mut ChildBuilder,
+    font: &Handle<Font>,
     label: &str,
     field: InputField,
     text_type: InputText,
@@ -744,6 +759,7 @@ fn spawn_input_row(
     parent.spawn((
         Text::new(label),
         TextFont {
+            font: font.clone(),
             font_size: 18.0,
             ..default()
         },
@@ -775,6 +791,10 @@ fn spawn_input_row(
         .with_children(|input| {
             // Conteneur pour le texte et le curseur
             input.spawn((
+                Text::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 16.0,
                 Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
@@ -912,7 +932,7 @@ fn request_remote_avatar_from_session(channel: &AvatarRemoteLoadChannel, token: 
 }
 
 /// Affiche l’avatar actuel et le bouton de sélection locale.
-fn spawn_avatar_picker(parent: &mut ChildBuilder, avatar_handle: Option<Handle<Image>>) {
+fn spawn_avatar_picker(parent: &mut ChildBuilder, font: &Handle<Font>, avatar_handle: Option<Handle<Image>>) {
     parent
         .spawn((
             Node {
@@ -955,6 +975,7 @@ fn spawn_avatar_picker(parent: &mut ChildBuilder, avatar_handle: Option<Handle<I
                     button.spawn((
                         Text::new("Choisir..."),
                         TextFont {
+                            font: font.clone(),
                             font_size: 16.0,
                             ..default()
                         },
@@ -965,10 +986,11 @@ fn spawn_avatar_picker(parent: &mut ChildBuilder, avatar_handle: Option<Handle<I
 }
 
 /// Ajoute les contrôles de volume (boutons + barre + texte).
-fn spawn_volume_controls(parent: &mut ChildBuilder, label: &str, channel: AudioChannel) {
+fn spawn_volume_controls(parent: &mut ChildBuilder, font: &Handle<Font>, label: &str, channel: AudioChannel) {
     parent.spawn((
         Text::new(label),
         TextFont {
+            font: font.clone(),
             font_size: 18.0,
             ..default()
         },
@@ -1009,6 +1031,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder, label: &str, channel: AudioC
                     btn.spawn((
                         Text::new("-"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 20.0,
                             ..default()
                         },
@@ -1046,6 +1069,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder, label: &str, channel: AudioC
                 bar.spawn((
                     Text::new("0%"),
                     TextFont {
+                        font: font.clone(),
                         font_size: 14.0,
                         ..default()
                     },
@@ -1075,6 +1099,7 @@ fn spawn_volume_controls(parent: &mut ChildBuilder, label: &str, channel: AudioC
                     btn.spawn((
                         Text::new("+"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 20.0,
                             ..default()
                         },
@@ -1448,7 +1473,9 @@ fn handle_avatar_preset_list_result(
     mut images: ResMut<Assets<Image>>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
     container_query: Query<(Entity, Option<&Children>), With<PresetListContainer>>,
+    asset_server: Res<AssetServer>,
 ) {
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     for event in events.read() {
         if let Some(ref message) = event.error {
             if let Ok((mut text, mut color)) = status_query.get_single_mut() {
@@ -1471,6 +1498,7 @@ fn handle_avatar_preset_list_result(
                 parent.spawn((
                     Text::new("Aucun avatar prédéfini"),
                     TextFont {
+                        font: font.clone(),
                         font_size: 14.0,
                         ..default()
                     },

@@ -17,7 +17,7 @@ pub struct UiAssetCache {
 impl UiAssetCache {
     pub fn load(asset_server: &AssetServer) -> Self {
         Self {
-            font: asset_server.load("fonts/Roboto-Regular.ttf"),
+            font: asset_server.load("fonts/Modak-Regular.ttf"),
             login_bg: asset_server.load("ui/login_page/bg_login.png"),
             logo: asset_server.load("ui/logo.png"),
             user_icon: asset_server.load("ui/login_page/user_icon.png"),
