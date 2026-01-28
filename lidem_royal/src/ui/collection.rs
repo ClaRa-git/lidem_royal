@@ -3,6 +3,7 @@ use crate::client::network::{fetch_user_card_ids, fetch_all_cards, Card};
 use crate::client::session;
 use crate::components::card::CardComponent;
 use crate::constants::BACKGROUND_DIRECTORY;
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::collections::HashSet;
@@ -28,11 +29,28 @@ impl Plugin for CollectionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UserCardsChannel>()
             .init_resource::<CollectionState>()
+            .init_resource::<CollectionScrollTracking>()
             .add_systems(OnEnter(AppState::Collection), (setup_collection_ui, load_user_cards))
-            .add_systems(Update, (poll_user_cards, refresh_collection_display).run_if(in_state(AppState::Collection)))
+            .add_systems(Update, (poll_user_cards, refresh_collection_display, collection_scroll_system).run_if(in_state(AppState::Collection)))
             .add_systems(OnExit(AppState::Collection), cleanup_collection_ui);
     }
 }
+
+// ==================== Scroll Resources ====================
+
+#[derive(Resource, Default)]
+struct CollectionScrollTracking {
+    last_position: Option<Vec2>,
+}
+
+#[derive(Component)]
+struct ScrollableContainer {
+    position: f32,
+    max_scroll: f32,
+}
+
+#[derive(Component)]
+struct ScrollableContent;
 
 // ==================== Resources ====================
 
@@ -204,7 +222,7 @@ fn setup_collection_ui(
     // Camera
     commands.spawn((Camera2d, CollectionScreen));
 
-    // Main container
+    // Main container with scroll
     commands
         .spawn((
             Node {
@@ -212,108 +230,126 @@ fn setup_collection_ui(
                 height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                padding: UiRect::all(Val::Px(20.0)),
-                overflow: Overflow::scroll_y(),
+                overflow: Overflow::clip(),
                 ..default()
+            },
+            ScrollableContainer {
+                position: 0.0,
+                max_scroll: 2000.0, // Sera ajusté dynamiquement
             },
             CollectionScreen,
         ))
         .with_children(|parent| {
+            // Scrollable content wrapper
+            parent.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    max_width: Val::Px(800.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::all(Val::Px(20.0)),
+                    position_type: PositionType::Relative,
+                    top: Val::Px(0.0),
+                    ..default()
+                },
+                ScrollableContent,
+            )).with_children(|content| {
             // Title
-            parent.spawn((
-                Text::new("Collection"),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 40.0,
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Node {
-                    margin: UiRect::bottom(Val::Px(30.0)),
-                    ..default()
-                },
-            ));
+                content.spawn((
+                    Text::new("Collection"),
+                    TextFont {
+                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
+                        font_size: 40.0,
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Node {
+                        margin: UiRect::bottom(Val::Px(30.0)),
+                        ..default()
+                    },
+                ));
 
-            // Loading indicator (shown while loading)
-            parent.spawn((
-                Text::new("Chargement des cartes..."),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 18.0,
-                    ..default()
-                },
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
-                Node {
-                    margin: UiRect::bottom(Val::Px(20.0)),
-                    ..default()
-                },
-                LoadingIndicator,
-                Visibility::Visible, // Visible au démarrage, caché après chargement
-            ));
+                // Loading indicator (shown while loading)
+                content.spawn((
+                    Text::new("Chargement des cartes..."),
+                    TextFont {
+                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
+                        font_size: 18.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+                    Node {
+                        margin: UiRect::bottom(Val::Px(20.0)),
+                        ..default()
+                    },
+                    LoadingIndicator,
+                    Visibility::Visible,
+                ));
 
-            // ==================== OWNED CARDS SECTION ====================
-            parent.spawn((
-                Text::new("Cartes Obtenues (0)"),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 28.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.2, 0.8, 0.2)),
-                Node {
-                    margin: UiRect::bottom(Val::Px(15.0)),
-                    ..default()
-                },
-                OwnedCountText,
-            ));
+                // ==================== OWNED CARDS SECTION ====================
+                content.spawn((
+                    Text::new("Cartes Obtenues (0)"),
+                    TextFont {
+                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
+                        font_size: 28.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.2, 0.8, 0.2)),
+                    Node {
+                        margin: UiRect::bottom(Val::Px(15.0)),
+                        ..default()
+                    },
+                    OwnedCountText,
+                ));
 
-            // Owned cards container
-            parent.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(15.0),
-                    row_gap: Val::Px(15.0),
-                    margin: UiRect::bottom(Val::Px(40.0)),
-                    min_height: Val::Px(50.0),
-                    ..default()
-                },
-                OwnedCardsSection,
-            ));
+                // Owned cards container
+                content.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(15.0),
+                        row_gap: Val::Px(15.0),
+                        margin: UiRect::bottom(Val::Px(40.0)),
+                        min_height: Val::Px(50.0),
+                        ..default()
+                    },
+                    OwnedCardsSection,
+                ));
 
-            // ==================== UNOWNED CARDS SECTION ====================
-            parent.spawn((
-                Text::new("Cartes Non Acquises (0)"),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 28.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.8, 0.3, 0.3)),
-                Node {
-                    margin: UiRect::bottom(Val::Px(15.0)),
-                    ..default()
-                },
-                UnownedCountText,
-            ));
+                // ==================== UNOWNED CARDS SECTION ====================
+                content.spawn((
+                    Text::new("Cartes Non Acquises (0)"),
+                    TextFont {
+                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
+                        font_size: 28.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.8, 0.3, 0.3)),
+                    Node {
+                        margin: UiRect::bottom(Val::Px(15.0)),
+                        ..default()
+                    },
+                    UnownedCountText,
+                ));
 
-            // Unowned cards container
-            parent.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(15.0),
-                    row_gap: Val::Px(15.0),
-                    margin: UiRect::bottom(Val::Px(20.0)),
-                    min_height: Val::Px(50.0),
-                    ..default()
-                },
-                UnownedCardsSection,
-            ));
+                // Unowned cards container
+                content.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(15.0),
+                        row_gap: Val::Px(15.0),
+                        margin: UiRect::bottom(Val::Px(20.0)),
+                        min_height: Val::Px(50.0),
+                        ..default()
+                    },
+                    UnownedCardsSection,
+                ));
+            });
         });
 }
 
@@ -418,12 +454,12 @@ fn spawn_card_entity(
     card: &crate::client::network::Card,
     is_owned: bool,
 ) {
-    // Couleur de fond selon la rareté
-    let rarity_color = match card.rarity.as_str() {
-        "legendary" => Color::srgba(1.0, 0.84, 0.0, 0.3),
-        "epic" => Color::srgba(0.6, 0.2, 0.8, 0.3),
-        "rare" => Color::srgba(0.2, 0.4, 0.8, 0.3),
-        _ => Color::srgba(0.5, 0.5, 0.5, 0.3),
+    // Couleur de bordure selon la rareté
+    let rarity_border = match card.rarity.as_str() {
+        "legendary" => Color::srgb(1.0, 0.84, 0.0),
+        "epic" => Color::srgb(0.6, 0.2, 0.8),
+        "rare" => Color::srgb(0.2, 0.6, 1.0),
+        _ => Color::srgb(0.6, 0.6, 0.6),
     };
 
     let opacity = if is_owned { 1.0 } else { 0.5 };
@@ -431,44 +467,23 @@ fn spawn_card_entity(
     parent
         .spawn((
             Node {
-                width: Val::Px(120.0),
-                height: Val::Px(160.0),
+                width: Val::Px(110.0),
+                height: Val::Px(150.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
+                justify_content: JustifyContent::End,
+                border: UiRect::all(Val::Px(3.0)),
+                overflow: Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(rarity_color.with_alpha(rarity_color.alpha() * opacity)),
-            BorderColor(if is_owned {
-                Color::srgba(1.0, 1.0, 1.0, 0.8)
-            } else {
-                Color::srgba(0.5, 0.5, 0.5, 0.5)
-            }),
+            BackgroundColor(Color::srgba(0.1, 0.1, 0.15, opacity)),
+            BorderColor(rarity_border.with_alpha(opacity)),
             BorderRadius::all(Val::Px(10.0)),
             CardComponent::new(card.id, is_owned),
             CollectionCard,
         ))
         .with_children(|card_container| {
-            // Elixir cost
-            card_container.spawn((
-                Text::new(format!("{}", card.elixir_cost)),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 20.0,
-                    ..default()
-                },
-                TextColor(Color::srgba(0.8, 0.2, 0.8, opacity)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(5.0),
-                    left: Val::Px(8.0),
-                    ..default()
-                },
-            ));
-
-            // Card image or placeholder
+            // Card image as background (full card)
             if let Some(ref path) = card.icon_path {
                 card_container.spawn((
                     ImageNode {
@@ -476,71 +491,124 @@ fn spawn_card_entity(
                         ..default()
                     },
                     Node {
-                        width: Val::Px(80.0),
-                        height: Val::Px(80.0),
-                        margin: UiRect::top(Val::Px(20.0)),
-                        ..default()
-                    },
-                ));
-            } else {
-                card_container.spawn((
-                    Node {
-                        width: Val::Px(80.0),
-                        height: Val::Px(80.0),
-                        margin: UiRect::top(Val::Px(20.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.3, 0.3, 0.3, 0.5 * opacity)),
-                    BorderRadius::all(Val::Px(5.0)),
-                ));
-            }
-
-            // Card name
-            card_container.spawn((
-                Text::new(&card.label),
-                TextFont {
-                    font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                    font_size: 12.0,
-                    ..default()
-                },
-                TextColor(Color::srgba(1.0, 1.0, 1.0, opacity)),
-                Node {
-                    margin: UiRect::top(Val::Px(5.0)),
-                    ..default()
-                },
-            ));
-
-            // Lock overlay for unowned cards
-            if !is_owned {
-                card_container.spawn((
-                    Node {
                         position_type: PositionType::Absolute,
                         width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
+                        height: Val::Percent(85.0),
+                        top: Val::Px(0.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
-                    BorderRadius::all(Val::Px(10.0)),
-                )).with_children(|overlay| {
-                    overlay.spawn((
-                        Text::new("🔒"),
-                        TextFont {
-                            font_size: 30.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.7)),
-                    ));
-                });
+                ));
+            }
+
+            // Bottom text area
+            card_container.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    padding: UiRect::new(Val::Px(5.0), Val::Px(5.0), Val::Px(4.0), Val::Px(6.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7 * opacity)),
+            )).with_children(|text_area| {
+                text_area.spawn((
+                    Text::new(&card.label),
+                    TextFont {
+                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
+                        font_size: 11.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgba(1.0, 1.0, 1.0, opacity)),
+                ));
+            });
+
+            // Lock icon for unowned cards
+            if !is_owned {
+                card_container.spawn((
+                    ImageNode {
+                        image: asset_server.load("images/icons/padlock.png"),
+                        ..default()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Px(32.0),
+                        height: Val::Px(32.0),
+                        top: Val::Percent(35.0),
+                        left: Val::Percent(35.0),
+                        ..default()
+                    },
+                ));
             }
         });
+}
+
+fn collection_scroll_system(
+    mut mouse_wheel_events: EventReader<MouseWheel>,
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut cursor_evr: EventReader<CursorMoved>,
+    mut scroll_tracking: ResMut<CollectionScrollTracking>,
+    mut container_query: Query<(&mut ScrollableContainer, &Children)>,
+    mut content_query: Query<(&mut Node, &ComputedNode), With<ScrollableContent>>,
+    window_query: Query<&Window>,
+) {
+    let mut scroll_delta = 0.0;
+
+    // Mouse wheel scroll
+    for event in mouse_wheel_events.read() {
+        scroll_delta += event.y * 30.0;
+    }
+
+    // Get current cursor/touch position
+    let mut current_pos = None;
+    if let Some(cursor) = cursor_evr.read().last() {
+        current_pos = Some(cursor.position);
+    }
+    if let Some(touch) = touches.first_pressed_position() {
+        current_pos = Some(touch);
+    }
+
+    // Drag scrolling (mouse or touch)
+    let is_dragging = mouse_button.pressed(MouseButton::Left) || touches.iter().next().is_some();
+    
+    if is_dragging {
+        if let Some(pos) = current_pos {
+            if let Some(last) = scroll_tracking.last_position {
+                scroll_delta += pos.y - last.y;
+            }
+            scroll_tracking.last_position = Some(pos);
+        }
+    } else {
+        scroll_tracking.last_position = None;
+    }
+
+    if scroll_delta != 0.0 {
+        let window_height = window_query.single().height();
+        
+        for (mut container, children) in &mut container_query {
+            for &child in children.iter() {
+                if let Ok((mut content_node, computed)) = content_query.get_mut(child) {
+                    // Calculate max scroll based on content height
+                    let content_height = computed.size().y;
+                    let max_scroll = (content_height - window_height + 100.0).max(0.0);
+                    container.max_scroll = max_scroll;
+                    
+                    // Update scroll position
+                    container.position += scroll_delta;
+                    container.position = container.position.min(0.0).max(-max_scroll);
+                    
+                    content_node.top = Val::Px(container.position);
+                }
+            }
+        }
+    }
 }
 
 fn cleanup_collection_ui(
     mut commands: Commands, 
     query: Query<Entity, With<CollectionScreen>>,
     mut state: ResMut<CollectionState>,
+    mut scroll_tracking: ResMut<CollectionScrollTracking>,
 ) {
     for entity in query.iter() {
         commands.entity(entity).despawn_recursive();
@@ -550,4 +618,5 @@ fn cleanup_collection_ui(
     state.is_loading = false;
     state.cards_loaded = false;
     state.needs_refresh = false;
+    scroll_tracking.last_position = None;
 }
