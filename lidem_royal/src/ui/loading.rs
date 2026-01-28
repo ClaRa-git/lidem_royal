@@ -161,6 +161,8 @@ impl Default for GameDataChannel {
 fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Insert the UiAssetCache resource to start loading assets
     commands.insert_resource(UiAssetCache::load(&asset_server));
+    
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
 
     commands.spawn((Camera2d, LoadingScreen));
 
@@ -194,7 +196,11 @@ fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                 // Statut de connexion
                 parent.spawn((
                     Text::new("Connexion au serveur..."),
-                    TextFont { font_size: 26.0, ..default() },
+                    TextFont { 
+                        font: font.clone(),
+                        font_size: 26.0, 
+                        ..default() 
+                    },
                     TextColor(Color::srgb(1.0, 0.95, 0.75)),
                     Node {
                         position_type: PositionType::Absolute,
@@ -234,7 +240,11 @@ fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                     ));
                     bar.spawn((
                         Text::new("0%"),
-                        TextFont { font_size: 14.0, ..default() },
+                        TextFont { 
+                            font: font.clone(),
+                            font_size: 14.0, 
+                            ..default() 
+                        },
                         TextColor(Color::WHITE),
                         LoadingPercentText,
                     ));

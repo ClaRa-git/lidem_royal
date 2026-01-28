@@ -85,3 +85,14 @@ pub async fn delete_user_sessions(pool: &DbPool, user_id: i64) -> Result<(), sql
 
     Ok(())
 }
+
+/// Update the username in a session (after username change)
+pub async fn update_session_username(pool: &DbPool, token: &str, new_username: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE sessions SET username = ? WHERE token = ?")
+        .bind(new_username)
+        .bind(token)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(())
+}

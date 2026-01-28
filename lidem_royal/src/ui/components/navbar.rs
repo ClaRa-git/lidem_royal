@@ -82,16 +82,18 @@ pub fn spawn_navbar(parent: &mut ChildBuilder, asset_server: &Res<AssetServer>) 
         ))
         //Ici pour changer le chemin pour chaques boutons
         .with_children(|navbar| {
-            spawn_button(navbar, asset_server, "images/icons/chest.png", "Shop", AppState::Shop);
-            spawn_button(navbar, asset_server, "images/icons/swords.png", "Accueil", AppState::Home);
-            spawn_button(navbar, asset_server, "images/icons/cards.png", "Decks", AppState::Collection);
-            spawn_button(navbar, asset_server, "images/icons/gears.png", "Paramètres", AppState::Settings);
+            let font = asset_server.load("fonts/Modak-Regular.ttf");
+            spawn_button(navbar, asset_server, &font, "images/icons/chest.png", "Shop", AppState::Shop);
+            spawn_button(navbar, asset_server, &font, "images/icons/swords.png", "Accueil", AppState::Home);
+            spawn_button(navbar, asset_server, &font, "images/icons/cards.png", "Decks", AppState::Collection);
+            spawn_button(navbar, asset_server, &font, "images/icons/gears.png", "Paramètres", AppState::Settings);
         });
 }
 
 fn spawn_button(
     parent: &mut ChildBuilder,
     asset_server: &Res<AssetServer>,
+    font: &Handle<Font>,
     icon_path: &str,
     label: &str,
     state: AppState,
@@ -123,7 +125,11 @@ fn spawn_button(
 
             b.spawn((
                 Text::new(label),
-                TextFont { font_size: 14.0, ..default() },
+                TextFont { 
+                    font: font.clone(),
+                    font_size: 14.0, 
+                    ..default() 
+                },
                 TextColor(Color::WHITE),
             ));
         });
