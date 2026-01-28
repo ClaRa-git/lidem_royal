@@ -71,7 +71,7 @@ fn setup_end_game_ui(
     asset_server: Res<AssetServer>,
     end_game_data: Res<EndGameData>,
 ) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
 
 
     commands.spawn((Camera2d, EndGameScreen));
