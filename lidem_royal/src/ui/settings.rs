@@ -821,11 +821,14 @@ fn spawn_input_row(
                 TextFont {
                     font: font.clone(),
                     font_size: 16.0,
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
                     ..default()
                 },
+                TextColor(Color::WHITE),
+                // Node {
+                //     flex_direction: FlexDirection::Row,
+                //     align_items: AlignItems::Center,
+                //     ..default()
+                // }
             )).with_children(|row| {
                 row.spawn((
                     Text::new(""),
