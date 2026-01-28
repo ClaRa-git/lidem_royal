@@ -426,8 +426,8 @@ async fn verify_session(
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
     match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => {
-            let icon_url = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(session_data)) => {
+            let icon_url = match services::user_service::get_user_by_username(&state.db, &session_data.username).await {
                 Ok(Some(user)) => user.icon_url,
                 _ => None,
             };
@@ -436,7 +436,7 @@ async fn verify_session(
                 StatusCode::OK,
                 Json(VerifySessionResponse {
                     success: true,
-                    username: Some(username),
+                    username: Some(session_data.username),
                     icon_url,
                 }),
             )
@@ -525,8 +525,8 @@ async fn set_avatar_preset(
         );
     }
 
-    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+    let session = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(s)) => s,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -549,7 +549,7 @@ async fn set_avatar_preset(
         }
     };
 
-    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+    let user = match services::user_service::get_user_by_username(&state.db, &session.username).await {
         Ok(Some(user)) => user,
         Ok(None) => {
             return (
