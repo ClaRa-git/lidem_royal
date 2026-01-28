@@ -84,6 +84,18 @@ pub struct ChangePasswordResponse {
     pub message: String,
 }
 
+#[derive(Serialize)]
+struct ChangeUsernameRequest {
+    token: String,
+    new_username: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct ChangeUsernameResponse {
+    pub success: bool,
+    pub message: String,
+}
+
 /// Enregistre un nouveau compte sur le serveur
 pub async fn register(username: String, password: String) -> Result<AuthResponse, String> {
     let client = get_client();
@@ -230,6 +242,89 @@ pub async fn change_password(token: String, new_password: String) -> Result<Chan
         .map_err(|e| format!("Erreur parsing: {}", e))?;
 
     Ok(change_response)
+}
+
+/// Change le pseudo d'un utilisateur
+pub async fn change_username(token: String, new_username: String) -> Result<ChangeUsernameResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/change_username", SERVER_URL))
+        .json(&ChangeUsernameRequest { token, new_username })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let change_response = response
+        .json::<ChangeUsernameResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(change_response)
+}
+
+// ============================================================================
+// Audio Settings API
+// ============================================================================
+
+#[derive(Serialize)]
+struct GetAudioSettingsRequest {
+    token: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GetAudioSettingsResponse {
+    pub success: bool,
+    pub music_volume: f32,
+    pub sfx_volume: f32,
+}
+
+#[derive(Serialize)]
+struct UpdateAudioSettingsRequest {
+    token: String,
+    music_volume: f32,
+    sfx_volume: f32,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct UpdateAudioSettingsResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+/// Récupère les paramètres audio d'un utilisateur
+pub async fn get_audio_settings(token: String) -> Result<GetAudioSettingsResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/audio_settings", SERVER_URL))
+        .json(&GetAudioSettingsRequest { token })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let settings_response = response
+        .json::<GetAudioSettingsResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(settings_response)
+}
+
+/// Met à jour les paramètres audio d'un utilisateur
+pub async fn update_audio_settings(token: String, music_volume: f32, sfx_volume: f32) -> Result<UpdateAudioSettingsResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/audio_settings/update", SERVER_URL))
+        .json(&UpdateAudioSettingsRequest { token, music_volume, sfx_volume })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let update_response = response
+        .json::<UpdateAudioSettingsResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(update_response)
 }
 
 // ============================================================================

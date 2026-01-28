@@ -174,3 +174,18 @@ pub async fn update_password(
 
     Ok(result.rows_affected() > 0)
 }
+
+/// Update user username
+pub async fn update_username(
+    pool: &DbPool,
+    user_id: i64,
+    new_username: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET username = ? WHERE id = ?")
+        .bind(new_username)
+        .bind(user_id)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(result.rows_affected() > 0)
+}
