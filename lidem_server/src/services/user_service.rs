@@ -26,6 +26,9 @@ pub struct UserProfile {
     pub cooks: i32,
 }
 
+/// Default avatar for new users
+const DEFAULT_AVATAR_URL: &str = "/download_avatar/soldat.png";
+
 /// Create a new user
 pub async fn create_user(
     pool: &DbPool,
@@ -33,10 +36,11 @@ pub async fn create_user(
     password_hash: &str,
 ) -> Result<i64, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO users (username, password_hash) VALUES (?, ?)"
+        "INSERT INTO users (username, password_hash, icon_url) VALUES (?, ?, ?)"
     )
     .bind(username)
     .bind(password_hash)
+    .bind(DEFAULT_AVATAR_URL)
     .execute(pool.as_ref())
     .await?;
 

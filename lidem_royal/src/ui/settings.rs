@@ -27,6 +27,7 @@ impl Plugin for SettingsPlugin {
             .init_resource::<AvatarPresetApplyChannel>()
             .init_resource::<AvatarPresetThumbChannel>()
             .init_resource::<AvatarRemoteLoadChannel>()
+            .init_resource::<AvatarUploadChannel>()
             .init_resource::<AudioSettingsChannel>()
             .init_resource::<CursorBlinkTimer>()
             .add_event::<PasswordResultEvent>()
@@ -36,6 +37,7 @@ impl Plugin for SettingsPlugin {
             .add_event::<AvatarPresetApplyEvent>()
             .add_event::<AvatarPresetThumbEvent>()
             .add_event::<AvatarRemoteLoadEvent>()
+            .add_event::<AvatarUploadResultEvent>()
             .add_event::<AudioSettingsResultEvent>()
             .add_systems(OnEnter(AppState::Settings), setup_settings_ui)
             .add_systems(
@@ -79,6 +81,8 @@ impl Plugin for SettingsPlugin {
                     handle_avatar_preset_thumb_result,
                     poll_avatar_remote_load_results,
                     handle_avatar_remote_load_result,
+                    poll_avatar_upload_results,
+                    handle_avatar_upload_result,
                     poll_audio_settings_results,
                     handle_audio_settings_result,
                 )
@@ -192,6 +196,7 @@ struct UsernameResultEvent {
 #[derive(Event, Clone)]
 struct AvatarPickResultEvent {
     path: Option<String>,
+    bytes: Option<Vec<u8>>,
     error: Option<String>,
 }
 
@@ -221,6 +226,14 @@ struct AvatarRemoteLoadEvent {
     bytes: Option<Vec<u8>>,
     error: Option<String>,
     icon_url: Option<String>,
+}
+
+#[derive(Event, Clone)]
+struct AvatarUploadResultEvent {
+    success: bool,
+    message: String,
+    icon_url: Option<String>,
+    image_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Event, Clone)]
@@ -319,6 +332,19 @@ struct AvatarPresetThumbChannel {
 }
 
 impl Default for AvatarPresetThumbChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+#[derive(Resource)]
+struct AvatarUploadChannel {
+    sender: Sender<AvatarUploadResultEvent>,
+    receiver: Receiver<AvatarUploadResultEvent>,
+}
+
+impl Default for AvatarUploadChannel {
     fn default() -> Self {
         let (sender, receiver) = unbounded();
         Self { sender, receiver }
@@ -1361,12 +1387,25 @@ fn handle_avatar_pick_button(
                     .await;
 
                 let event = match result {
-                    Some(file) => AvatarPickResultEvent {
-                        path: Some(file.path().display().to_string()),
-                        error: None,
+                    Some(file) => {
+                        let path = file.path().display().to_string();
+                        // Read file bytes for upload
+                        match tokio::fs::read(&path).await {
+                            Ok(bytes) => AvatarPickResultEvent {
+                                path: Some(path),
+                                bytes: Some(bytes),
+                                error: None,
+                            },
+                            Err(e) => AvatarPickResultEvent {
+                                path: Some(path),
+                                bytes: None,
+                                error: Some(format!("Erreur lecture fichier: {}", e)),
+                            },
+                        }
                     },
                     None => AvatarPickResultEvent {
                         path: None,
+                        bytes: None,
                         error: Some("Sélection annulée ou accès refusé".to_string()),
                     },
                 };
@@ -1386,13 +1425,14 @@ fn poll_avatar_pick_results(
     }
 }
 
-/// Applique l’avatar choisi localement et met à jour le statut.
+/// Applique l'avatar choisi localement et lance l'upload au serveur.
 fn handle_avatar_pick_result(
     mut events: EventReader<AvatarPickResultEvent>,
     mut settings_state: ResMut<SettingsState>,
     mut images: ResMut<Assets<Image>>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
     mut popup_query: Query<&mut Visibility, With<PresetPopup>>,
+    avatar_upload_channel: Res<AvatarUploadChannel>,
 ) {
     for event in events.read() {
         settings_state.avatar_pick_in_flight = false;
@@ -1406,13 +1446,21 @@ fn handle_avatar_pick_result(
         }
 
         let Some(ref path) = event.path else { continue };
-        settings_state.avatar_path_input = path.clone();
-        match load_avatar_from_path(path, &mut images) {
+        let Some(ref bytes) = event.bytes else {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = "Erreur: impossible de lire le fichier".to_string();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+            }
+            continue;
+        };
+
+        // Display local preview immediately
+        match load_avatar_from_bytes(bytes, &mut images) {
             Ok(handle) => {
                 settings_state.avatar_handle = Some(handle);
                 if let Ok((mut text, mut color)) = status_query.get_single_mut() {
-                    **text = "Avatar mis à jour".to_string();
-                    *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+                    **text = "Upload en cours...".to_string();
+                    *color = TextColor(Color::srgb(0.9, 0.9, 0.9));
                 }
                 // Fermer la popup après sélection réussie
                 for mut visibility in &mut popup_query {
@@ -1424,11 +1472,59 @@ fn handle_avatar_pick_result(
                     **text = message;
                     *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
                 }
+                continue;
             }
         }
+
+        // Upload to server
+        let Some(token) = session::load_token() else {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = "Session introuvable".to_string();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+            }
+            continue;
+        };
+
+        let filename = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("avatar.png")
+            .to_string();
+
+        let image_bytes = bytes.clone();
+        let sender = avatar_upload_channel.sender.clone();
+        settings_state.avatar_path_input = path.clone();
+        let rt = get_runtime();
+        rt.spawn(async move {
+            let result = match network::upload_avatar(token, image_bytes.clone(), filename).await {
+                Ok(response) => {
+                    if response.success {
+                        AvatarUploadResultEvent {
+                            success: true,
+                            message: response.message,
+                            icon_url: response.icon_url,
+                            image_bytes: Some(image_bytes),
+                        }
+                    } else {
+                        AvatarUploadResultEvent {
+                            success: false,
+                            message: response.message,
+                            icon_url: None,
+                            image_bytes: None,
+                        }
+                    }
+                }
+                Err(message) => AvatarUploadResultEvent {
+                    success: false,
+                    message,
+                    icon_url: None,
+                    image_bytes: None,
+                },
+            };
+            sender.send(result).ok();
+        });
     }
 }
-
 /// Transfère la liste d’avatars prédéfinis dans les events Bevy.
 fn poll_avatar_preset_list_results(
     avatar_preset_list_channel: Res<AvatarPresetListChannel>,
@@ -1639,6 +1735,43 @@ fn handle_avatar_remote_load_result(
         let Some(bytes) = event.bytes.as_ref() else { continue };
         if let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) {
             settings_state.avatar_handle = Some(handle);
+        }
+    }
+}
+
+/// Transfère les résultats d'upload d'avatar dans les events Bevy.
+fn poll_avatar_upload_results(
+    avatar_upload_channel: Res<AvatarUploadChannel>,
+    mut events: EventWriter<AvatarUploadResultEvent>,
+) {
+    while let Ok(result) = avatar_upload_channel.receiver.try_recv() {
+        events.send(result);
+    }
+}
+
+/// Traite le résultat de l'upload d'avatar.
+fn handle_avatar_upload_result(
+    mut events: EventReader<AvatarUploadResultEvent>,
+    mut settings_state: ResMut<SettingsState>,
+    mut logged_user: ResMut<LoggedUser>,
+    mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
+) {
+    for event in events.read() {
+        if event.success {
+            if let Some(ref icon_url) = event.icon_url {
+                settings_state.avatar_path_input = icon_url.clone();
+                logged_user.avatar_path = icon_url.clone();
+                println!("[SETTINGS] Avatar uploadé: {}", icon_url);
+            }
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = event.message.clone();
+                *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+            }
+        } else {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = event.message.clone();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+            }
         }
     }
 }

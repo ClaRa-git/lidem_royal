@@ -93,6 +93,20 @@ struct SetAvatarPresetResponse {
     icon_url: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct UploadAvatarRequest {
+    token: String,
+    image_data: String, // Base64 encoded image
+    filename: String,
+}
+
+#[derive(Serialize)]
+struct UploadAvatarResponse {
+    success: bool,
+    message: String,
+    icon_url: Option<String>,
+}
+
 // Audio settings request/response structs
 #[derive(Deserialize)]
 struct GetAudioSettingsRequest {
@@ -194,6 +208,7 @@ async fn main() {
         .route("/user/change_username", post(change_username))
         .route("/avatars/presets", get(get_avatar_presets))
         .route("/user/avatar_preset", post(set_avatar_preset))
+        .route("/user/avatar_upload", post(upload_avatar))
         // Audio settings routes
         .route("/user/audio_settings", post(get_audio_settings))
         .route("/user/audio_settings/update", post(update_audio_settings))
@@ -616,6 +631,160 @@ async fn set_avatar_preset(
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+                icon_url: None,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/avatar_upload - Upload a custom avatar image
+async fn upload_avatar(
+    State(state): State<AppState>,
+    Json(payload): Json<UploadAvatarRequest>,
+) -> impl IntoResponse {
+    use base64::Engine;
+
+    // Verify session
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(UploadAvatarResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UploadAvatarResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    // Get user
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(UploadAvatarResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UploadAvatarResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    // Decode base64 image
+    let image_bytes = match base64::engine::general_purpose::STANDARD.decode(&payload.image_data) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(UploadAvatarResponse {
+                    success: false,
+                    message: "Données d'image invalides".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    // Validate image size (max 5MB)
+    if image_bytes.len() > 5 * 1024 * 1024 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(UploadAvatarResponse {
+                success: false,
+                message: "Image trop volumineuse (max 5MB)".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    // Generate unique filename with user ID
+    let extension = std::path::Path::new(&payload.filename)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("png")
+        .to_lowercase();
+    
+    if extension != "png" && extension != "jpg" && extension != "jpeg" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(UploadAvatarResponse {
+                success: false,
+                message: "Format d'image non supporté (png, jpg uniquement)".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    let unique_filename = format!("user_{}_{}.{}", user.id, chrono::Utc::now().timestamp(), extension);
+    let file_path = std::path::Path::new("download_avatar").join(&unique_filename);
+
+    // Ensure download_avatar directory exists
+    if let Err(_) = std::fs::create_dir_all("download_avatar") {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UploadAvatarResponse {
+                success: false,
+                message: "Erreur lors de la création du dossier".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    // Write file
+    if let Err(_) = std::fs::write(&file_path, &image_bytes) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UploadAvatarResponse {
+                success: false,
+                message: "Erreur lors de l'enregistrement de l'image".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    // Update user icon_url in database
+    let icon_url = format!("/download_avatar/{}", unique_filename);
+    match services::user_service::update_icon(&state.db, user.id, &icon_url).await {
+        Ok(()) => {
+            println!("✓ Avatar uploadé pour l'utilisateur {} : {}", username, icon_url);
+            (
+                StatusCode::OK,
+                Json(UploadAvatarResponse {
+                    success: true,
+                    message: "Avatar mis à jour".to_string(),
+                    icon_url: Some(icon_url),
+                }),
+            )
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UploadAvatarResponse {
                 success: false,
                 message: "Erreur serveur".to_string(),
                 icon_url: None,
