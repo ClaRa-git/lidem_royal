@@ -23,11 +23,13 @@ impl Plugin for SettingsPlugin {
             .init_resource::<AvatarPresetListChannel>()
             .init_resource::<AvatarPresetApplyChannel>()
             .init_resource::<AvatarPresetThumbChannel>()
+            .init_resource::<AvatarRemoteLoadChannel>()
             .add_event::<PasswordResultEvent>()
             .add_event::<AvatarPickResultEvent>()
             .add_event::<AvatarPresetListEvent>()
             .add_event::<AvatarPresetApplyEvent>()
             .add_event::<AvatarPresetThumbEvent>()
+            .add_event::<AvatarRemoteLoadEvent>()
             .add_systems(OnEnter(AppState::Settings), setup_settings_ui)
             .add_systems(
                 Update,
@@ -59,6 +61,8 @@ impl Plugin for SettingsPlugin {
                 (
                     poll_avatar_preset_thumb_results,
                     handle_avatar_preset_thumb_result,
+                    poll_avatar_remote_load_results,
+                    handle_avatar_remote_load_result,
                 )
                     .run_if(in_state(AppState::Settings)),
             )
@@ -184,6 +188,13 @@ struct AvatarPresetThumbEvent {
     error: Option<String>,
 }
 
+#[derive(Event, Clone)]
+struct AvatarRemoteLoadEvent {
+    bytes: Option<Vec<u8>>,
+    error: Option<String>,
+    icon_url: Option<String>,
+}
+
 #[derive(Resource)]
 struct PasswordChannel {
     sender: Sender<PasswordResultEvent>,
@@ -250,6 +261,19 @@ impl Default for AvatarPresetThumbChannel {
 }
 
 #[derive(Resource)]
+struct AvatarRemoteLoadChannel {
+    sender: Sender<AvatarRemoteLoadEvent>,
+    receiver: Receiver<AvatarRemoteLoadEvent>,
+}
+
+impl Default for AvatarRemoteLoadChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+#[derive(Resource)]
 struct SettingsState {
     username_input: String,
     avatar_path_input: String,
@@ -259,6 +283,7 @@ struct SettingsState {
     music_volume: f32,
     sfx_volume: f32,
     avatar_pick_in_flight: bool,
+    avatar_remote_in_flight: bool,
     avatar_presets: Vec<String>,
 }
 
@@ -273,6 +298,7 @@ impl Default for SettingsState {
             music_volume: 0.5,
             sfx_volume: 0.5,
             avatar_pick_in_flight: false,
+            avatar_remote_in_flight: false,
             avatar_presets: Vec::new(),
         }
     }
@@ -301,16 +327,38 @@ fn setup_settings_ui(
     audio_settings: Res<AudioSettings>,
     mut images: ResMut<Assets<Image>>,
     avatar_preset_list_channel: Res<AvatarPresetListChannel>,
+    avatar_remote_load_channel: Res<AvatarRemoteLoadChannel>,
 ) {
+    println!("[SETTINGS] LoggedUser.avatar_path actuel: '{}'", logged_user.avatar_path);
     settings_state.username_input = logged_user.username.clone();
     settings_state.avatar_path_input = logged_user.avatar_path.clone();
     settings_state.password_input.clear();
     settings_state.focused_field = Some(InputField::Username);
     settings_state.music_volume = audio_settings.music_volume;
     settings_state.sfx_volume = audio_settings.sfx_volume;
-    settings_state.avatar_handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
-        .ok()
-        .or_else(|| Some(create_placeholder_avatar(&mut images)));
+    settings_state.avatar_handle = None;
+    settings_state.avatar_remote_in_flight = false;
+    let avatar_path = settings_state.avatar_path_input.trim().to_string();
+    println!("[SETTINGS] Avatar path pour chargement: '{}'", avatar_path);
+    if is_remote_avatar_path(&avatar_path) {
+        println!("[SETTINGS] Chargement avatar distant...");
+        settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+        settings_state.avatar_remote_in_flight = true;
+        request_remote_avatar(&avatar_remote_load_channel, avatar_path);
+    } else if avatar_path.is_empty() {
+        println!("[SETTINGS] Avatar path vide, récupération depuis session...");
+        if let Some(token) = session::load_token() {
+            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+            settings_state.avatar_remote_in_flight = true;
+            request_remote_avatar_from_session(&avatar_remote_load_channel, token);
+        } else {
+            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+        }
+    } else {
+        settings_state.avatar_handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
+            .ok()
+            .or_else(|| Some(create_placeholder_avatar(&mut images)));
+    }
 
     commands.spawn((Camera2d, SettingsScreen));
 
@@ -667,6 +715,93 @@ fn request_avatar_presets(channel: &AvatarPresetListChannel) {
             },
         };
         sender.send(result).ok();
+    });
+}
+
+/// Indique si l’avatar est un URL distant.
+fn is_remote_avatar_path(path: &str) -> bool {
+    path.starts_with("http") || path.starts_with("/download_avatar")
+}
+
+/// Charge un avatar distant (URL) lors de l’ouverture des paramètres.
+fn request_remote_avatar(channel: &AvatarRemoteLoadChannel, path: String) {
+    let sender = channel.sender.clone();
+    let rt = get_runtime();
+    rt.spawn(async move {
+        let icon_url = path.clone();
+        let full_url = if path.starts_with("http") {
+            path
+        } else {
+            format!("{}{}", network::server_url(), path)
+        };
+
+        let event = match network::fetch_image_bytes(full_url).await {
+            Ok(bytes) => AvatarRemoteLoadEvent {
+                bytes: Some(bytes),
+                error: None,
+                icon_url: Some(icon_url.clone()),
+            },
+            Err(message) => AvatarRemoteLoadEvent {
+                bytes: None,
+                error: Some(message),
+                icon_url: Some(icon_url),
+            },
+        };
+
+        sender.send(event).ok();
+    });
+}
+
+/// Charge l’avatar associé à la session si aucun chemin local n’est connu.
+fn request_remote_avatar_from_session(channel: &AvatarRemoteLoadChannel, token: String) {
+    let sender = channel.sender.clone();
+    let rt = get_runtime();
+    rt.spawn(async move {
+        let response = match network::verify_session(token).await {
+            Ok(resp) if resp.success => resp,
+            _ => {
+                sender
+                    .send(AvatarRemoteLoadEvent {
+                        bytes: None,
+                        error: Some("Session invalide".to_string()),
+                        icon_url: None,
+                    })
+                    .ok();
+                return;
+            }
+        };
+
+        let Some(path) = response.icon_url else {
+            sender
+                .send(AvatarRemoteLoadEvent {
+                    bytes: None,
+                    error: Some("Avatar introuvable".to_string()),
+                    icon_url: None,
+                })
+                .ok();
+            return;
+        };
+
+        let full_url = if path.starts_with("http") {
+            path.clone()
+        } else {
+            format!("{}{}", network::server_url(), path)
+        };
+
+        let event = match network::fetch_image_bytes(full_url).await {
+            Ok(bytes) => AvatarRemoteLoadEvent {
+                bytes: Some(bytes),
+                error: None,
+                icon_url: Some(path),
+            },
+            Err(message) => AvatarRemoteLoadEvent {
+                bytes: None,
+                error: Some(message),
+                icon_url: Some(path),
+            },
+        };
+
+        sender.send(event).ok();
     });
 }
 
@@ -1286,6 +1421,36 @@ fn poll_avatar_preset_thumb_results(
     }
 }
 
+/// Transfère le chargement d’avatar distant dans les events Bevy.
+fn poll_avatar_remote_load_results(
+    avatar_remote_load_channel: Res<AvatarRemoteLoadChannel>,
+    mut events: EventWriter<AvatarRemoteLoadEvent>,
+) {
+    while let Ok(result) = avatar_remote_load_channel.receiver.try_recv() {
+        events.send(result);
+    }
+}
+
+/// Applique l’avatar distant chargé au démarrage de la page.
+fn handle_avatar_remote_load_result(
+    mut events: EventReader<AvatarRemoteLoadEvent>,
+    mut settings_state: ResMut<SettingsState>,
+    mut images: ResMut<Assets<Image>>,
+    mut logged_user: ResMut<LoggedUser>,
+) {
+    for event in events.read() {
+        settings_state.avatar_remote_in_flight = false;
+        if let Some(icon_url) = event.icon_url.clone() {
+            settings_state.avatar_path_input = icon_url.clone();
+            logged_user.avatar_path = icon_url;
+        }
+        let Some(bytes) = event.bytes.as_ref() else { continue };
+        if let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) {
+            settings_state.avatar_handle = Some(handle);
+        }
+    }
+}
+
 /// Met à jour les miniatures affichées dans la popup.
 fn handle_avatar_preset_thumb_result(
     mut events: EventReader<AvatarPresetThumbEvent>,
@@ -1351,6 +1516,7 @@ fn handle_avatar_preset_apply_result(
     mut settings_state: ResMut<SettingsState>,
     mut images: ResMut<Assets<Image>>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
+    mut logged_user: ResMut<LoggedUser>,
 ) {
     for event in events.read() {
         if !event.success {
@@ -1363,6 +1529,8 @@ fn handle_avatar_preset_apply_result(
 
         if let Some(ref icon_url) = event.icon_url {
             settings_state.avatar_path_input = icon_url.clone();
+            logged_user.avatar_path = icon_url.clone();
+            println!("[SETTINGS] Avatar prédéfini appliqué: {}", icon_url);
         }
 
         if let Some(ref bytes) = event.image_bytes {
