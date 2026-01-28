@@ -1,4 +1,4 @@
-mod arena;
+pub mod arena;
 mod end_game;
 mod home;
 mod loading;
