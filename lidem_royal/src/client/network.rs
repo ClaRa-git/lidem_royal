@@ -3,6 +3,10 @@ use std::sync::OnceLock;
 
 const SERVER_URL: &str = "http://127.0.0.1:3000";
 
+pub fn server_url() -> &'static str {
+    SERVER_URL
+}
+
 /// Client HTTP global partagé (avec connection pooling)
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -35,6 +39,7 @@ pub struct AuthResponse {
     #[allow(dead_code)]
     pub user_id: Option<i64>,
     pub token: Option<String>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -46,6 +51,37 @@ struct VerifySessionRequest {
 pub struct VerifySessionResponse {
     pub success: bool,
     pub username: Option<String>,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct AvatarPresetsResponse {
+    pub presets: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct SetAvatarPresetRequest {
+    token: String,
+    filename: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct SetAvatarPresetResponse {
+    pub success: bool,
+    pub message: String,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordRequest {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct ChangePasswordResponse {
+    pub success: bool,
+    pub message: String,
 }
 
 /// Enregistre un nouveau compte sur le serveur
@@ -102,6 +138,100 @@ pub async fn verify_session(token: String) -> Result<VerifySessionResponse, Stri
     Ok(verify_response)
 }
 
+/// Récupère la liste des avatars prédéfinis
+pub async fn fetch_avatar_presets() -> Result<AvatarPresetsResponse, String> {
+    let client = get_client();
+    let response = client
+        .get(format!("{}/avatars/presets", SERVER_URL))
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("Erreur lecture: {}", e))?;
+
+    if !status.is_success() {
+        return Err(format!("Erreur serveur: {} {}", status, body.trim()));
+    }
+
+    if body.trim().is_empty() {
+        return Ok(AvatarPresetsResponse { presets: Vec::new() });
+    }
+
+    serde_json::from_str::<AvatarPresetsResponse>(&body)
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}
+
+/// Applique un avatar prédéfini
+pub async fn set_avatar_preset(token: String, filename: String) -> Result<SetAvatarPresetResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/avatar_preset", SERVER_URL))
+        .json(&SetAvatarPresetRequest { token, filename })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("Erreur lecture: {}", e))?;
+
+    if !status.is_success() {
+        return Err(format!("Erreur serveur: {} {}", status, body.trim()));
+    }
+
+    if body.trim().is_empty() {
+        return Err("Réponse serveur vide".to_string());
+    }
+
+    serde_json::from_str::<SetAvatarPresetResponse>(&body)
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}
+
+/// Télécharge une image depuis un URL
+pub async fn fetch_image_bytes(url: String) -> Result<Vec<u8>, String> {
+    let client = get_client();
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Erreur serveur: {}", response.status()));
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Erreur lecture: {}", e))?;
+
+    Ok(bytes.to_vec())
+}
+
+/// Change le mot de passe d'un utilisateur
+pub async fn change_password(token: String, new_password: String) -> Result<ChangePasswordResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/change_password", SERVER_URL))
+        .json(&ChangePasswordRequest { token, new_password })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let change_response = response
+        .json::<ChangePasswordResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(change_response)
+}
+
 // ============================================================================
 // Game Data API - Static data for caching
 // ============================================================================
@@ -112,15 +242,15 @@ pub struct Card {
     pub id: i64,
     pub label: String,
     pub max_level: i32,
-    pub range: Option<f64>,
+    pub range: Option<f32>,
     pub damage: Option<i32>,
     pub health: Option<i32>,
     pub level: i32,
-    pub movement_speed: Option<f64>,
-    pub attack_speed: Option<f64>,
+    pub movement_speed: Option<f32>,
+    pub attack_speed: Option<f32>,
     pub elixir_cost: i32,
-    pub life_time: Option<f64>,
-    pub radius: Option<f64>,
+    pub life_time: Option<f32>,
+    pub radius: Option<f32>,
     #[serde(rename = "type")]
     pub card_type: String,
     pub rarity: String,
@@ -157,6 +287,33 @@ pub async fn fetch_all_cards() -> Result<Vec<Card>, String> {
     Ok(cards)
 }
 
+/// Récupère les cartes filtrées par type pour le shop
+pub async fn fetch_cards_by_type(card_type: Option<String>) -> Result<Vec<Card>, String> {
+    let client = get_client();
+    let url = if let Some(ct) = card_type {
+        format!("{}/cards?type={}", SERVER_URL, ct)
+    } else {
+        format!("{}/cards", SERVER_URL)
+    };
+    
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let cards: Vec<Card> = response
+        .json()
+        .await
+        .map_err(|e| format!("Erreur JSON: {}", e))?;
+
+    Ok(cards)
+}
+
 /// Récupère toutes les arènes (pour cache)
 pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
     let client = get_client();
@@ -188,3 +345,45 @@ pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
 // pub async fn fetch_user_decks(token: &str) -> Result<Vec<Deck>, String>
 // pub async fn create_deck(token: &str, label: &str) -> Result<i64, String>
 // pub async fn update_deck(token: &str, deck_id: i64, cards: Vec<i64>) -> Result<(), String>
+#[derive(Serialize)]
+struct GameIdRequest {
+    game_id: i64,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GameActionResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+pub async fn pause_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/game/pause", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&GameIdRequest { game_id })    
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}
+
+pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/game/quit", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&GameIdRequest { game_id })    
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))
+}

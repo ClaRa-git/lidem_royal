@@ -446,9 +446,9 @@ fn handle_replay_button(
 ) {
     for interaction in &mut interaction_query {
         if *interaction == Interaction::Pressed {
-            println!("[END_GAME] Rejouer cliqué");
-            // TODO: Retourner à l'écran de jeu/matchmaking
-            next_state.set(super::AppState::Home);
+            println!("[END_GAME] Rejouer cliqué - Relance d'une nouvelle partie");
+            // Retour à l'arène pour relancer une partie
+            next_state.set(super::AppState::Arena);
         }
     }
 }

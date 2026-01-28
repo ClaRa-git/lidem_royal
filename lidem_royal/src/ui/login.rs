@@ -73,8 +73,11 @@ impl Plugin for LoginPlugin {
                     handle_text_input,
                     handle_input_click,
                     update_input_visual_state,
+                    update_button_visual_state,
                     poll_auth_results,
                     handle_auth_result,
+                    clear_status_message,
+                    handle_enter_key,
                 )
                     .run_if(in_state(AppState::Login)),
             )
@@ -101,6 +104,10 @@ struct LoginButton;
 #[derive(Component)]
 struct RegisterButton;
 
+/// Composant pour le conteneur du message d'erreur/succès
+#[derive(Component)]
+struct StatusMessageContainer;
+
 /// Composant pour le message d'erreur/succès
 #[derive(Component)]
 struct StatusMessage;
@@ -111,6 +118,7 @@ struct AuthResultEvent {
     success: bool,
     message: String,
     token: Option<String>,
+    icon_url: Option<String>,
 }
 
 /// Composant pour le texte d'un input
@@ -127,6 +135,7 @@ struct LoginState {
     password: String,
     focused_field: FocusedField,
     is_loading: bool,
+    message_timer: Option<f32>, // Timer pour effacer le message (en secondes)
 }
 
 /// Resource pour le channel de résultats auth
@@ -170,7 +179,7 @@ impl FocusedField {
 // UI BUILD
 // ===================================
 
-fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
+fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>, asset_server: Res<AssetServer>) {
     commands.insert_resource(LoginState::default());
 
     let font = asset_cache.font.clone();
@@ -178,7 +187,7 @@ fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
     // Camera
     commands.spawn((Camera2d, LoginScreen));
 
-    // Background image (cadre LEGO + décor)
+    // Image de fond globale qui couvre tout l'écran (pour les bandes noires)
     commands.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -186,81 +195,110 @@ fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
             position_type: PositionType::Absolute,
             ..default()
         },
-        ImageNode::new(asset_cache.login_bg.clone()),
-        ZIndex(0),
+        ImageNode::new(asset_server.load("images/backgrounds/background.png")),
+        ZIndex(-1),
         LoginScreen,
     ));
 
-    // Root UI container
+    // Background image (cadre LEGO + décor)
+    // Conteneur pour centrer l'image et éviter l'étirement
     commands
         .spawn((
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 position_type: PositionType::Absolute,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                overflow: Overflow::clip(),
                 ..default()
             },
-            ZIndex(2),
+            ZIndex(0),
             LoginScreen,
         ))
         .with_children(|parent| {
-            // ==========================================================
-            // SAFE AREA en % CALÉE SUR LA ZONE GRISE (grey plate)
-            // (bbox approx sur bg 1365x2048 : x=[105..1215], y=[285..1304])
-            // => left=7.69%, right=10.99%, top=13.91%, bottom=36.33%
-            //
-            // Si tu veux micro-ajuster :
-            // - pour élargir vers la droite : DIMINUE SAFE_RIGHT_PCT
-            // - pour élargir vers la gauche : DIMINUE SAFE_LEFT_PCT
-            // - pour monter : DIMINUE SAFE_TOP_PCT
-            // - pour descendre : DIMINUE SAFE_BOTTOM_PCT
-            // ==========================================================
-            const SAFE_LEFT_PCT: f32 = 13.7;
-            const SAFE_RIGHT_PCT: f32 = 11.0;
-            const SAFE_TOP_PCT: f32 = 13.9;
-            const SAFE_BOTTOM_PCT: f32 = 36.3;
-
+            // Conteneur principal avec le ratio de l'image
             parent
                 .spawn((
                     Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Percent(SAFE_LEFT_PCT),
-                        right: Val::Percent(SAFE_RIGHT_PCT),
-                        top: Val::Percent(SAFE_TOP_PCT),
-                        bottom: Val::Percent(SAFE_BOTTOM_PCT),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
+                        // On utilise 100% de hauteur et le ratio de l'image (1365/2048 ≈ 0.666)
+                        // L'image sera centrée et ne sera pas étirée
+                        height: Val::Percent(100.0),
+                        aspect_ratio: Some(1365.0 / 2048.0),
+                        position_type: PositionType::Relative,
                         ..default()
                     },
-                    LoginScreen,
                 ))
-                .with_children(|parent| {
-                    // Border layer outer (or clair)
-                    parent
+                .with_children(|bg_container| {
+                    // Image de fond
+                    bg_container.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            position_type: PositionType::Absolute,
+                            ..default()
+                        },
+                        ImageNode::new(asset_cache.login_bg.clone()),
+                    ));
+
+                    // ==========================================================
+                    // SAFE AREA en % CALÉE SUR LA ZONE GRISE (grey plate)
+                    // (bbox approx sur bg 1365x2048 : x=[105..1215], y=[285..1304])
+                    // => left=7.69%, right=10.99%, top=13.91%, bottom=36.33%
+                    //
+                    // Si tu veux micro-ajuster :
+                    // - pour élargir vers la droite : DIMINUE SAFE_RIGHT_PCT
+                    // - pour élargir vers la gauche : DIMINUE SAFE_LEFT_PCT
+                    // - pour monter : DIMINUE SAFE_TOP_PCT
+                    // - pour descendre : DIMINUE SAFE_BOTTOM_PCT
+                    // ==========================================================
+                    const SAFE_LEFT_PCT: f32 = 13.7;
+                    const SAFE_RIGHT_PCT: f32 = 11.0;
+                    const SAFE_TOP_PCT: f32 = 13.9;
+                    const SAFE_BOTTOM_PCT: f32 = 36.3;
+
+                    bg_container
                         .spawn((
                             Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Percent(100.0),
-                                padding: UiRect::all(Val::Px(BORDER_THICK)),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Stretch,
+                                position_type: PositionType::Absolute,
+                                left: Val::Percent(SAFE_LEFT_PCT),
+                                right: Val::Percent(SAFE_RIGHT_PCT),
+                                top: Val::Percent(SAFE_TOP_PCT),
+                                bottom: Val::Percent(SAFE_BOTTOM_PCT),
                                 justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
                                 ..default()
                             },
-                            BackgroundColor(PANEL_BORDER_OUTER),
-                            BorderRadius::all(Val::Px(RADIUS_PANEL)),
+                            ZIndex(2),
+                            LoginScreen,
                         ))
                         .with_children(|parent| {
-                            // Border layer inner (or foncé)
+                            // Border layer outer (or clair)
                             parent
                                 .spawn((
                                     Node {
                                         width: Val::Percent(100.0),
                                         height: Val::Percent(100.0),
-                                        padding: UiRect::all(Val::Px(3.0)),
+                                        padding: UiRect::all(Val::Px(BORDER_THICK)),
                                         flex_direction: FlexDirection::Column,
                                         align_items: AlignItems::Stretch,
                                         justify_content: JustifyContent::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(PANEL_BORDER_OUTER),
+                                    BorderRadius::all(Val::Px(RADIUS_PANEL)),
+                                ))
+                                .with_children(|parent| {
+                                    // Border layer inner (or foncé)
+                                    parent
+                                        .spawn((
+                                            Node {
+                                                width: Val::Percent(100.0),
+                                                height: Val::Percent(100.0),
+                                                padding: UiRect::all(Val::Px(3.0)),
+                                                flex_direction: FlexDirection::Column,
+                                                align_items: AlignItems::Stretch,
+                                                justify_content: JustifyContent::Center,
                                         ..default()
                                     },
                                     BackgroundColor(PANEL_BORDER_INNER),
@@ -346,8 +384,8 @@ fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
                                             parent
                                                 .spawn(Node {
                                                     flex_direction: FlexDirection::Column,
-                                                    row_gap: Val::Px(10.0),
-                                                    margin: UiRect::top(Val::Px(8.0)),
+                                                    row_gap: Val::Px(0.0),
+                                                    margin: UiRect::top(Val::Px(-5.0)),
                                                     align_items: AlignItems::Center,
                                                     ..default()
                                                 })
@@ -363,26 +401,45 @@ fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>) {
                                                         asset_cache.register_button.clone(),
                                                     );
                                                 });
-
-                                            // Status message
-                                            parent.spawn((
-                                                Text::new(""),
-                                                TextFont {
-                                                    font: font.clone(),
-                                                    font_size: 13.0,
-                                                    ..default()
-                                                },
-                                                TextColor(TEXT_LIGHT),
-                                                Node {
-                                                    margin: UiRect::top(Val::Px(4.0)),
-                                                    ..default()
-                                                },
-                                                StatusMessage,
-                                            ));
                                         });
                                 });
                         });
                 });
+            });
+        });
+
+    // Status message avec fond (conteneur séparé au niveau racine pour être toujours visible)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Percent(5.0),
+                left: Val::Percent(20.0),
+                right: Val::Percent(20.0),
+                min_height: Val::Px(40.0),
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.6, 0.1, 0.1, 0.95)), // Rouge pour tester - sera transparent quand vide
+            BorderRadius::all(Val::Px(12.0)),
+            ZIndex(10), // Au-dessus de tout
+            Visibility::Hidden, // Caché par défaut
+            StatusMessageContainer,
+            LoginScreen,
+        ))
+        .with_children(|msg_parent| {
+            msg_parent.spawn((
+                Text::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 16.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                StatusMessage,
+            ));
         });
 }
 
@@ -395,11 +452,13 @@ fn spawn_register_button(
         .spawn((
             Button,
             Node {
-                width: Val::Px(220.0),
-                height: Val::Px(78.0),
+                width: Val::Px(180.0),
+                height: Val::Px(90.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 position_type: PositionType::Relative,
+                // Marge négative pour remonter et réduire l'écart visuel avec le bouton du dessus
+                margin: UiRect::top(Val::Px(-20.0)),
                 ..default()
             },
             ImageNode::new(button_image),
@@ -415,7 +474,7 @@ fn spawn_register_button(
                 },
                 TextColor(TEXT_WHITE),
                 Node {
-                    position_type: PositionType::Absolute,
+                    margin: UiRect::top(Val::Px(10.0)),
                     ..default()
                 },
             ));
@@ -427,8 +486,8 @@ fn spawn_login_button(parent: &mut ChildBuilder, font: Handle<Font>, button_imag
         .spawn((
             Button,
             Node {
-                width: Val::Px(220.0),
-                height: Val::Px(115.0),
+                width: Val::Px(180.0),
+                height: Val::Px(90.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 position_type: PositionType::Relative,
@@ -446,10 +505,7 @@ fn spawn_login_button(parent: &mut ChildBuilder, font: Handle<Font>, button_imag
                     ..default()
                 },
                 TextColor(TEXT_WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    ..default()
-                },
+
             ));
         });
 }
@@ -582,9 +638,161 @@ fn update_input_visual_state(
     }
 }
 
+/// Système pour gérer les effets visuels des boutons (hover/pressed)
+fn update_button_visual_state(
+    mut login_btn_query: Query<
+        (&Interaction, &mut ImageNode, &mut Transform),
+        (With<LoginButton>, Without<RegisterButton>),
+    >,
+    mut register_btn_query: Query<
+        (&Interaction, &mut ImageNode, &mut Transform),
+        (With<RegisterButton>, Without<LoginButton>),
+    >,
+) {
+    // Couleurs pour les états
+    const NORMAL_COLOR: Color = Color::WHITE;
+    const HOVER_COLOR: Color = Color::srgb(1.2, 1.2, 1.2); // Plus clair
+    const PRESSED_COLOR: Color = Color::srgb(0.8, 0.8, 0.8); // Plus sombre
+
+    // Scales pour les effets (utilise Transform pour ne pas affecter le layout)
+    const SCALE_NORMAL: f32 = 1.0;
+    const SCALE_HOVER: f32 = 1.05;
+    const SCALE_PRESSED: f32 = 0.95;
+
+    // Login button
+    for (interaction, mut image, mut transform) in &mut login_btn_query {
+        match *interaction {
+            Interaction::Pressed => {
+                image.color = PRESSED_COLOR;
+                transform.scale = Vec3::splat(SCALE_PRESSED);
+            }
+            Interaction::Hovered => {
+                image.color = HOVER_COLOR;
+                transform.scale = Vec3::splat(SCALE_HOVER);
+            }
+            Interaction::None => {
+                image.color = NORMAL_COLOR;
+                transform.scale = Vec3::splat(SCALE_NORMAL);
+            }
+        }
+    }
+
+    // Register button
+    for (interaction, mut image, mut transform) in &mut register_btn_query {
+        match *interaction {
+            Interaction::Pressed => {
+                image.color = PRESSED_COLOR;
+                transform.scale = Vec3::splat(SCALE_PRESSED);
+            }
+            Interaction::Hovered => {
+                image.color = HOVER_COLOR;
+                transform.scale = Vec3::splat(SCALE_HOVER);
+            }
+            Interaction::None => {
+                image.color = NORMAL_COLOR;
+                transform.scale = Vec3::splat(SCALE_NORMAL);
+            }
+        }
+    }
+}
+
 // ===================================
 // TEXT INPUT
 // ===================================
+
+/// Système pour gérer la touche Entrée pour déclencher la connexion
+fn handle_enter_key(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut login_state: ResMut<LoginState>,
+    auth_channel: Res<AuthChannel>,
+    mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+) {
+    if !keyboard.just_pressed(KeyCode::Enter) && !keyboard.just_pressed(KeyCode::NumpadEnter) {
+        return;
+    }
+
+    // Couleurs de fond pour les messages
+    const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
+    const INFO_BG: Color = Color::srgba(0.1, 0.2, 0.5, 0.95);
+    const MESSAGE_DURATION: f32 = 4.0;
+
+    if login_state.is_loading {
+        return;
+    }
+
+    if login_state.username.is_empty() || login_state.password.is_empty() {
+        if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
+            **text = "Identifiants requis".to_string();
+            *text_color = TextColor(Color::WHITE);
+        }
+        if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+            *bg = BackgroundColor(ERROR_BG);
+            *vis = Visibility::Visible;
+        }
+        login_state.message_timer = Some(MESSAGE_DURATION);
+        return;
+    }
+    if login_state.username.chars().count() < 3 {
+        if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
+            **text = "Username trop court (min 3 caracteres)".to_string();
+            *text_color = TextColor(Color::WHITE);
+        }
+        if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+            *bg = BackgroundColor(ERROR_BG);
+            *vis = Visibility::Visible;
+        }
+        login_state.message_timer = Some(MESSAGE_DURATION);
+        return;
+    }
+    if login_state.password.chars().count() < 6 {
+        if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
+            **text = "Mot de passe trop court (min 6 caracteres)".to_string();
+            *text_color = TextColor(Color::WHITE);
+        }
+        if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+            *bg = BackgroundColor(ERROR_BG);
+            *vis = Visibility::Visible;
+        }
+        login_state.message_timer = Some(MESSAGE_DURATION);
+        return;
+    }
+
+    login_state.is_loading = true;
+    login_state.message_timer = None;
+
+    if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
+        **text = "Connexion en cours...".to_string();
+        *text_color = TextColor(Color::WHITE);
+    }
+    if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+        *bg = BackgroundColor(INFO_BG);
+        *vis = Visibility::Visible;
+    }
+
+    let username = login_state.username.clone();
+    let password = login_state.password.clone();
+
+    let sender = auth_channel.sender.clone();
+    let rt = get_runtime();
+    rt.spawn(async move {
+        let result = match network::login(username.clone(), password).await {
+            Ok(response) => AuthResultEvent {
+                success: response.success,
+                message: response.message,
+                token: response.token,
+                icon_url: response.icon_url,
+            },
+            Err(e) => AuthResultEvent {
+                success: false,
+                message: e,
+                token: None,
+                icon_url: None,
+            },
+        };
+        sender.send(result).ok();
+    });
+}
 
 fn handle_text_input(
     mut key_events: EventReader<KeyboardInput>,
@@ -659,24 +867,49 @@ fn handle_text_input(
         }
     }
 
+    // Curseur clignotant (visible toutes les 0.5 secondes)
+    let show_cursor = (time.elapsed_secs() * 2.0) as i32 % 2 == 0;
+    let cursor = if show_cursor { "|" } else { " " };
+
     for (mut text, mut color, input_type) in &mut text_query {
         match input_type {
             InputText::Username => {
+                let is_focused = login_state.focused_field == FocusedField::Username;
                 if login_state.username.is_empty() {
-                    **text = PH_USER.to_string();
-                    *color = TextColor(TEXT_PLACEHOLDER);
+                    if is_focused {
+                        **text = format!("{}", cursor);
+                        *color = TextColor(TEXT_WHITE);
+                    } else {
+                        **text = PH_USER.to_string();
+                        *color = TextColor(TEXT_PLACEHOLDER);
+                    }
                 } else {
-                    **text = login_state.username.clone();
+                    if is_focused {
+                        **text = format!("{}{}", login_state.username, cursor);
+                    } else {
+                        **text = login_state.username.clone();
+                    }
                     *color = TextColor(TEXT_WHITE);
                 }
             }
             InputText::Password => {
+                let is_focused = login_state.focused_field == FocusedField::Password;
                 if login_state.password.is_empty() {
-                    **text = PH_PASS.to_string();
-                    *color = TextColor(TEXT_PLACEHOLDER);
+                    if is_focused {
+                        **text = format!("{}", cursor);
+                        *color = TextColor(TEXT_WHITE);
+                    } else {
+                        **text = PH_PASS.to_string();
+                        *color = TextColor(TEXT_PLACEHOLDER);
+                    }
                 } else {
                     let char_count = login_state.password.chars().count();
-                    **text = "*".repeat(char_count);
+                    let masked = "*".repeat(char_count);
+                    if is_focused {
+                        **text = format!("{}{}", masked, cursor);
+                    } else {
+                        **text = masked;
+                    }
                     *color = TextColor(TEXT_WHITE);
                 }
             }
@@ -699,7 +932,13 @@ fn handle_login_button(
     mut login_state: ResMut<LoginState>,
     auth_channel: Res<AuthChannel>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
 ) {
+    // Couleurs de fond pour les messages (plus opaques)
+    const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
+    const INFO_BG: Color = Color::srgba(0.1, 0.2, 0.5, 0.95);
+    const MESSAGE_DURATION: f32 = 4.0; // Durée d'affichage en secondes
+
     for interaction in &mut interaction_query {
         if *interaction == Interaction::Pressed {
             if login_state.is_loading {
@@ -709,30 +948,50 @@ fn handle_login_button(
             if login_state.username.is_empty() || login_state.password.is_empty() {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Identifiants requis".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
             if login_state.username.chars().count() < 3 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Username trop court (min 3 caracteres)".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
             if login_state.password.chars().count() < 6 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Mot de passe trop court (min 6 caracteres)".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
 
             login_state.is_loading = true;
+            login_state.message_timer = None; // Pas de timer pour le message de chargement
 
             if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                 **text = "Connexion en cours...".to_string();
-                *text_color = TextColor(TEXT_LIGHT);
+                *text_color = TextColor(Color::WHITE);
+            }
+            if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                *bg = BackgroundColor(INFO_BG);
+                *vis = Visibility::Visible;
             }
 
             let username = login_state.username.clone();
@@ -746,11 +1005,13 @@ fn handle_login_button(
                         success: response.success,
                         message: response.message,
                         token: response.token,
+                        icon_url: response.icon_url,
                     },
                     Err(e) => AuthResultEvent {
                         success: false,
                         message: e,
                         token: None,
+                        icon_url: None,
                     },
                 };
                 sender.send(result).ok();
@@ -764,7 +1025,13 @@ fn handle_register_button(
     mut login_state: ResMut<LoginState>,
     auth_channel: Res<AuthChannel>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
 ) {
+    // Couleurs de fond pour les messages (plus opaques)
+    const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
+    const INFO_BG: Color = Color::srgba(0.1, 0.2, 0.5, 0.95);
+    const MESSAGE_DURATION: f32 = 4.0;
+
     for interaction in &mut interaction_query {
         if *interaction == Interaction::Pressed {
             if login_state.is_loading {
@@ -774,30 +1041,50 @@ fn handle_register_button(
             if login_state.username.is_empty() || login_state.password.is_empty() {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Identifiants requis".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
             if login_state.username.chars().count() < 3 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Username trop court (min 3 caracteres)".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
             if login_state.password.chars().count() < 6 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Mot de passe trop court (min 6 caracteres)".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 0.4, 0.3));
+                    *text_color = TextColor(Color::WHITE);
                 }
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
 
             login_state.is_loading = true;
+            login_state.message_timer = None;
 
             if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                 **text = "Creation du compte...".to_string();
-                *text_color = TextColor(TEXT_LIGHT);
+                *text_color = TextColor(Color::WHITE);
+            }
+            if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                *bg = BackgroundColor(INFO_BG);
+                *vis = Visibility::Visible;
             }
 
             let username = login_state.username.clone();
@@ -811,11 +1098,13 @@ fn handle_register_button(
                         success: response.success,
                         message: response.message,
                         token: response.token,
+                        icon_url: response.icon_url,
                     },
                     Err(e) => AuthResultEvent {
                         success: false,
                         message: e,
                         token: None,
+                        icon_url: None,
                     },
                 };
                 sender.send(result).ok();
@@ -837,10 +1126,16 @@ fn poll_auth_results(auth_channel: Res<AuthChannel>, mut ev_auth: EventWriter<Au
 fn handle_auth_result(
     mut events: EventReader<AuthResultEvent>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
     mut login_state: ResMut<LoginState>,
     mut logged_user: ResMut<LoggedUser>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
+    // Couleurs de fond pour les messages (plus opaques)
+    const SUCCESS_BG: Color = Color::srgba(0.1, 0.5, 0.1, 0.95);
+    const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
+    const MESSAGE_DURATION: f32 = 4.0;
+
     for event in events.read() {
         login_state.is_loading = false;
 
@@ -848,7 +1143,11 @@ fn handle_auth_result(
             **text = event.message.clone();
 
             if event.success {
-                *text_color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+                *text_color = TextColor(Color::WHITE);
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(SUCCESS_BG);
+                    *vis = Visibility::Visible;
+                }
 
                 if let Some(ref token) = event.token {
                     if let Err(e) = session::save_token(token) {
@@ -857,12 +1156,40 @@ fn handle_auth_result(
                 }
 
                 logged_user.username = login_state.username.clone();
+                logged_user.avatar_path = event.icon_url.clone().unwrap_or_default();
                 login_state.username.clear();
                 login_state.password.clear();
 
                 next_state.set(AppState::Home);
             } else {
-                *text_color = TextColor(Color::srgb(1.0, 0.3, 0.3));
+                *text_color = TextColor(Color::WHITE);
+                if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                    *bg = BackgroundColor(ERROR_BG);
+                    *vis = Visibility::Visible;
+                }
+                login_state.message_timer = Some(MESSAGE_DURATION);
+            }
+        }
+    }
+}
+
+/// Système pour effacer le message de statut après un certain temps
+fn clear_status_message(
+    time: Res<Time>,
+    mut login_state: ResMut<LoginState>,
+    mut status_query: Query<&mut Text, With<StatusMessage>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+) {
+    if let Some(timer) = login_state.message_timer.as_mut() {
+        *timer -= time.delta_secs();
+        if *timer <= 0.0 {
+            login_state.message_timer = None;
+            if let Ok(mut text) = status_query.get_single_mut() {
+                **text = "".to_string();
+            }
+            if let Ok((mut bg, mut vis)) = container_query.get_single_mut() {
+                *bg = BackgroundColor(Color::NONE);
+                *vis = Visibility::Hidden;
             }
         }
     }

@@ -1,18 +1,27 @@
+pub mod arena;
 mod end_game;
 mod home;
 mod loading;
 mod login;
 mod arena;
 pub mod profile;
+mod shop;
+mod settings;
+mod timer;
+pub mod components;
+mod game;
+
 
 use bevy::prelude::*;
+use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
 use loading::LoadingPlugin;
 use login::LoginPlugin;
-use arena::ArenaPlugin;
-
-pub use end_game::EndGameData;
+use shop::ShopPlugin;
+use settings::SettingsPlugin;
+use timer::TimerPlugin;
+use components::navbar::NavbarPlugin;
 
 /// États de l'application
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -23,12 +32,15 @@ pub enum AppState {
     Home,
     EndGame,
     Arena,
+    Shop,
+    Settings,
+    Navbar
 }
 
-/// Resource pour stocker le user connecté
 #[derive(Resource, Default)]
 pub struct LoggedUser {
     pub username: String,
+    pub avatar_path: String,
 }
 
 pub struct UiPlugin;
@@ -37,6 +49,16 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
             .init_resource::<LoggedUser>()
-            .add_plugins((LoadingPlugin, LoginPlugin, HomePlugin, EndGamePlugin, ArenaPlugin));
+            .add_plugins((
+                LoadingPlugin,
+                LoginPlugin,
+                HomePlugin,
+                EndGamePlugin,
+                ArenaPlugin,
+                ShopPlugin,
+                SettingsPlugin,
+                TimerPlugin,
+                NavbarPlugin,
+            ));
     }
 }

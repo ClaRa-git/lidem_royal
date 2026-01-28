@@ -11,6 +11,7 @@ use axum::{
 use database::DbPool;
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 struct AppState {
@@ -35,6 +36,7 @@ struct AuthResponse {
     message: String,
     user_id: Option<i64>,
     token: Option<String>,
+    icon_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +48,37 @@ struct VerifySessionRequest {
 struct VerifySessionResponse {
     success: bool,
     username: Option<String>,
+    icon_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    token: String,
+    new_password: String,
+}
+
+#[derive(Serialize)]
+struct ChangePasswordResponse {
+    success: bool,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct AvatarPresetsResponse {
+    presets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SetAvatarPresetRequest {
+    token: String,
+    filename: String,
+}
+
+#[derive(Serialize)]
+struct SetAvatarPresetResponse {
+    success: bool,
+    message: String,
+    icon_url: Option<String>,
 }
 
 // Game-related request/response structs
@@ -119,6 +152,9 @@ async fn main() {
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
+        .route("/user/change_password", post(change_password))
+        .route("/avatars/presets", get(get_avatar_presets))
+        .route("/user/avatar_preset", post(set_avatar_preset))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -131,6 +167,7 @@ async fn main() {
         .route("/games/user/:user_id", get(get_user_games))
         .route("/games/user/:user_id/active", get(get_active_game))
         .route("/games/user/:user_id/stats", get(get_user_stats))
+        .nest_service("/download_avatar", ServeDir::new("download_avatar"))
         .layer(cors)
         .with_state(state);
 
@@ -142,6 +179,10 @@ async fn main() {
     println!("  - POST /register                    : Créer un compte");
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
+    println!("  - POST /user/change_password        : Changer le mot de passe");
+    println!("  - GET  /cards?type=<type>           : Récupérer les cartes (optionnel: filter par type)");
+    println!("  - GET  /avatars/presets             : Liste des avatars prédéfinis");
+    println!("  - POST /user/avatar_preset          : Appliquer un avatar prédéfini");
     println!("  - GET  /cards                       : Récupérer toutes les cartes");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
@@ -170,6 +211,7 @@ async fn register(
                 message: "Username et password requis".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -182,6 +224,7 @@ async fn register(
                 message: "Username trop court (min 3 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -194,6 +237,7 @@ async fn register(
                 message: "Password trop court (min 6 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -206,6 +250,7 @@ async fn register(
                 message: "Username trop long (max 20 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -218,6 +263,7 @@ async fn register(
                 message: "Password trop long (max 30 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -233,6 +279,7 @@ async fn register(
                     message: "Erreur lors du hashage".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -258,6 +305,7 @@ async fn register(
                     message: "Compte créé avec succès".to_string(),
                     user_id: Some(user_id),
                     token,
+                    icon_url: None,
                 }),
             )
         }
@@ -268,6 +316,7 @@ async fn register(
                 message: "Username déjà pris".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         ),
     }
@@ -287,6 +336,7 @@ async fn login(
                 message: "Username et password requis".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -302,6 +352,7 @@ async fn login(
                     message: "Username ou password incorrect".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -313,6 +364,7 @@ async fn login(
                     message: "Erreur serveur".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -336,6 +388,7 @@ async fn login(
                 message: "Login réussi".to_string(),
                 user_id: Some(user.id),
                 token,
+                icon_url: user.icon_url.clone(),
             }),
         )
     } else {
@@ -346,6 +399,7 @@ async fn login(
                 message: "Username ou password incorrect".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         )
     }
@@ -357,26 +411,300 @@ async fn verify_session(
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
     match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => (
-            StatusCode::OK,
-            Json(VerifySessionResponse {
-                success: true,
-                username: Some(username),
-            }),
-        ),
+        Ok(Some(username)) => {
+            let icon_url = match services::user_service::get_user_by_username(&state.db, &username).await {
+                Ok(Some(user)) => user.icon_url,
+                _ => None,
+            };
+
+            (
+                StatusCode::OK,
+                Json(VerifySessionResponse {
+                    success: true,
+                    username: Some(username),
+                    icon_url,
+                }),
+            )
+        }
         _ => (
             StatusCode::UNAUTHORIZED,
             Json(VerifySessionResponse {
                 success: false,
                 username: None,
+                icon_url: None,
             }),
         ),
     }
 }
 
-/// Route GET /cards - Fetch all cards (for client cache)
-async fn get_cards(State(state): State<AppState>) -> impl IntoResponse {
-    match services::card_service::get_all_cards(&state.db).await {
+/// Route GET /avatars/presets
+async fn get_avatar_presets() -> impl IntoResponse {
+    let mut presets = Vec::new();
+    let entries = match std::fs::read_dir("download_avatar") {
+        Ok(entries) => entries,
+        Err(_) => {
+            return (
+                StatusCode::OK,
+                Json(AvatarPresetsResponse { presets }),
+            )
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let ext = ext.to_lowercase();
+            if ext != "png" && ext != "jpg" && ext != "jpeg" {
+                continue;
+            }
+        } else {
+            continue;
+        }
+
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            presets.push(name.to_string());
+        }
+    }
+
+    presets.sort();
+
+    (
+        StatusCode::OK,
+        Json(AvatarPresetsResponse { presets }),
+    )
+}
+
+/// Route POST /user/avatar_preset
+async fn set_avatar_preset(
+    State(state): State<AppState>,
+    Json(payload): Json<SetAvatarPresetRequest>,
+) -> impl IntoResponse {
+    let filename = std::path::Path::new(&payload.filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string());
+
+    let Some(filename) = filename else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Nom de fichier invalide".to_string(),
+                icon_url: None,
+            }),
+        );
+    };
+
+    let file_path = std::path::Path::new("download_avatar").join(&filename);
+    if !file_path.exists() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Fichier introuvable".to_string(),
+                icon_url: None,
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(SetAvatarPresetResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                    icon_url: None,
+                }),
+            )
+        }
+    };
+
+    let icon_url = format!("/download_avatar/{}", filename);
+    match services::user_service::update_icon(&state.db, user.id, &icon_url).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(SetAvatarPresetResponse {
+                success: true,
+                message: "Avatar mis à jour".to_string(),
+                icon_url: Some(icon_url),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(SetAvatarPresetResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+                icon_url: None,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/change_password
+async fn change_password(
+    State(state): State<AppState>,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> impl IntoResponse {
+    if payload.new_password.len() < 6 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop court (min 6 caractères)".to_string(),
+            }),
+        );
+    }
+
+    if payload.new_password.len() > 30 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Mot de passe trop long (max 30 caractères)".to_string(),
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    let password_hash = match bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST) {
+        Ok(hash) => hash,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangePasswordResponse {
+                    success: false,
+                    message: "Erreur lors du hashage".to_string(),
+                }),
+            )
+        }
+    };
+
+    match services::user_service::update_password(&state.db, user.id, &password_hash).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(ChangePasswordResponse {
+                success: true,
+                message: "Votre mot de passe a bien été modifié".to_string(),
+            }),
+        ),
+        Ok(false) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Impossible de modifier le mot de passe".to_string(),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangePasswordResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+            }),
+        ),
+    }
+}
+
+/// Query parameter for card filtering
+#[derive(Deserialize)]
+struct CardQuery {
+    #[serde(rename = "type")]
+    card_type: Option<String>,
+}
+
+/// Route GET /cards - Fetch all cards (for client cache) with optional type filter
+async fn get_cards(
+    State(state): State<AppState>,
+    Query(query): Query<CardQuery>,
+) -> impl IntoResponse {
+    let result = if let Some(card_type) = query.card_type {
+        services::card_service::get_cards_by_type(&state.db, &card_type).await
+    } else {
+        services::card_service::get_all_cards(&state.db).await
+    };
+    
+    match result {
         Ok(cards) => (StatusCode::OK, Json(cards)),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
