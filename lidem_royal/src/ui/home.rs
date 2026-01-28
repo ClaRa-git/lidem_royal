@@ -33,6 +33,10 @@ struct PlayButton;
 #[derive(Component)]
 struct SettingsButton;
 
+/// Marqueur pour la musique d'intro (en boucle sur la page Home).
+#[derive(Component)]
+struct HomeMusic;
+
 type LogoutButtonQuery<'w, 's> = Query<
     'w,
     's,
@@ -47,6 +51,15 @@ fn setup_home_ui(
 ) {
     let font = asset_server.load("fonts/Modak-Regular.ttf");
     commands.spawn((Camera2d, HomeScreen));
+
+    // Musique d'intro en boucle
+    let music_handle = asset_server.load("sounds/music_intro.mp3");
+    commands.spawn((
+        AudioPlayer::new(music_handle),
+        PlaybackSettings::LOOP,
+        HomeMusic,
+        HomeScreen,
+    ));
 
     commands
         .spawn((
@@ -227,7 +240,16 @@ fn handle_play_button(
     }
 }
 
-fn cleanup_home_ui(mut commands: Commands, query: Query<Entity, With<HomeScreen>>) {
+fn cleanup_home_ui(
+    mut commands: Commands,
+    query: Query<Entity, With<HomeScreen>>,
+    music_query: Query<Entity, With<HomeMusic>>,
+) {
+    // Arrêter la musique d'intro
+    for entity in &music_query {
+        commands.entity(entity).despawn();
+    }
+    // Nettoyer les entités de la page Home
     for entity in query.iter() {
         commands.entity(entity).despawn_recursive();
     }
