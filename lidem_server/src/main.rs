@@ -63,6 +63,18 @@ struct ChangePasswordResponse {
     message: String,
 }
 
+#[derive(Deserialize)]
+struct ChangeUsernameRequest {
+    token: String,
+    new_username: String,
+}
+
+#[derive(Serialize)]
+struct ChangeUsernameResponse {
+    success: bool,
+    message: String,
+}
+
 #[derive(Serialize)]
 struct AvatarPresetsResponse {
     presets: Vec<String>,
@@ -79,6 +91,32 @@ struct SetAvatarPresetResponse {
     success: bool,
     message: String,
     icon_url: Option<String>,
+}
+
+// Audio settings request/response structs
+#[derive(Deserialize)]
+struct GetAudioSettingsRequest {
+    token: String,
+}
+
+#[derive(Serialize)]
+struct GetAudioSettingsResponse {
+    success: bool,
+    music_volume: f32,
+    sfx_volume: f32,
+}
+
+#[derive(Deserialize)]
+struct UpdateAudioSettingsRequest {
+    token: String,
+    music_volume: f32,
+    sfx_volume: f32,
+}
+
+#[derive(Serialize)]
+struct UpdateAudioSettingsResponse {
+    success: bool,
+    message: String,
 }
 
 // Game-related request/response structs
@@ -153,8 +191,12 @@ async fn main() {
         .route("/login", post(login))
         .route("/verify_session", post(verify_session))
         .route("/user/change_password", post(change_password))
+        .route("/user/change_username", post(change_username))
         .route("/avatars/presets", get(get_avatar_presets))
         .route("/user/avatar_preset", post(set_avatar_preset))
+        // Audio settings routes
+        .route("/user/audio_settings", post(get_audio_settings))
+        .route("/user/audio_settings/update", post(update_audio_settings))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -180,9 +222,12 @@ async fn main() {
     println!("  - POST /login                       : Se connecter");
     println!("  - POST /verify_session              : Vérifier un token de session");
     println!("  - POST /user/change_password        : Changer le mot de passe");
+    println!("  - POST /user/change_username        : Changer le pseudo");
     println!("  - GET  /cards?type=<type>           : Récupérer les cartes (optionnel: filter par type)");
     println!("  - GET  /avatars/presets             : Liste des avatars prédéfinis");
     println!("  - POST /user/avatar_preset          : Appliquer un avatar prédéfini");
+    println!("  - POST /user/audio_settings         : Récupérer les paramètres audio");
+    println!("  - POST /user/audio_settings/update  : Mettre à jour les paramètres audio");
     println!("  - GET  /cards                       : Récupérer toutes les cartes");
     println!("  - GET  /arenas                      : Récupérer toutes les arènes");
     println!("  - POST /games/create                : Créer une partie");
@@ -686,6 +731,119 @@ async fn change_password(
     }
 }
 
+/// Route POST /user/change_username
+async fn change_username(
+    State(state): State<AppState>,
+    Json(payload): Json<ChangeUsernameRequest>,
+) -> impl IntoResponse {
+    let new_username = payload.new_username.trim();
+    
+    if new_username.len() < 3 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangeUsernameResponse {
+                success: false,
+                message: "Pseudo trop court (min 3 caractères)".to_string(),
+            }),
+        );
+    }
+
+    if new_username.len() > 20 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ChangeUsernameResponse {
+                success: false,
+                message: "Pseudo trop long (max 20 caractères)".to_string(),
+            }),
+        );
+    }
+
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ChangeUsernameResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangeUsernameResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    // Vérifier si le nouveau pseudo est déjà pris
+    if let Ok(Some(_)) = services::user_service::get_user_by_username(&state.db, new_username).await {
+        if new_username != username {
+            return (
+                StatusCode::CONFLICT,
+                Json(ChangeUsernameResponse {
+                    success: false,
+                    message: "Ce pseudo est déjà utilisé".to_string(),
+                }),
+            );
+        }
+    }
+
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ChangeUsernameResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ChangeUsernameResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    match services::user_service::update_username(&state.db, user.id, new_username).await {
+        Ok(true) => {
+            // Mettre à jour aussi la session avec le nouveau username
+            let _ = services::session_service::update_session_username(&state.db, &payload.token, new_username).await;
+            (
+                StatusCode::OK,
+                Json(ChangeUsernameResponse {
+                    success: true,
+                    message: "Votre pseudo a bien été modifié".to_string(),
+                }),
+            )
+        }
+        Ok(false) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangeUsernameResponse {
+                success: false,
+                message: "Impossible de modifier le pseudo".to_string(),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ChangeUsernameResponse {
+                success: false,
+                message: "Erreur serveur".to_string(),
+            }),
+        ),
+    }
+}
+
 /// Query parameter for card filtering
 #[derive(Deserialize)]
 struct CardQuery {
@@ -991,6 +1149,159 @@ async fn get_user_stats(
                 wins: 0,
                 losses: 0,
                 draws: 0,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/audio_settings - Get user audio settings
+async fn get_audio_settings(
+    State(state): State<AppState>,
+    Json(payload): Json<GetAudioSettingsRequest>,
+) -> impl IntoResponse {
+    // Verify session and get username
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(GetAudioSettingsResponse {
+                    success: false,
+                    music_volume: 0.5,
+                    sfx_volume: 0.5,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GetAudioSettingsResponse {
+                    success: false,
+                    music_volume: 0.5,
+                    sfx_volume: 0.5,
+                }),
+            )
+        }
+    };
+
+    // Get user to retrieve user_id
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(GetAudioSettingsResponse {
+                    success: false,
+                    music_volume: 0.5,
+                    sfx_volume: 0.5,
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GetAudioSettingsResponse {
+                    success: false,
+                    music_volume: 0.5,
+                    sfx_volume: 0.5,
+                }),
+            )
+        }
+    };
+
+    // Get settings (will return default if not found)
+    match services::settings_service::get_user_settings(&state.db, user.id).await {
+        Ok(settings) => (
+            StatusCode::OK,
+            Json(GetAudioSettingsResponse {
+                success: true,
+                music_volume: settings.music_volume,
+                sfx_volume: settings.sfx_volume,
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(GetAudioSettingsResponse {
+                success: false,
+                music_volume: 0.5,
+                sfx_volume: 0.5,
+            }),
+        ),
+    }
+}
+
+/// Route POST /user/audio_settings/update - Update user audio settings
+async fn update_audio_settings(
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateAudioSettingsRequest>,
+) -> impl IntoResponse {
+    // Verify session and get username
+    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(username)) => username,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(UpdateAudioSettingsResponse {
+                    success: false,
+                    message: "Session invalide".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UpdateAudioSettingsResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    // Get user to retrieve user_id
+    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(UpdateAudioSettingsResponse {
+                    success: false,
+                    message: "Utilisateur introuvable".to_string(),
+                }),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UpdateAudioSettingsResponse {
+                    success: false,
+                    message: "Erreur serveur".to_string(),
+                }),
+            )
+        }
+    };
+
+    // Update settings
+    match services::settings_service::update_user_settings(
+        &state.db,
+        user.id,
+        payload.music_volume,
+        payload.sfx_volume,
+    )
+    .await
+    {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(UpdateAudioSettingsResponse {
+                success: true,
+                message: "Paramètres audio mis à jour".to_string(),
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UpdateAudioSettingsResponse {
+                success: false,
+                message: "Erreur lors de la mise à jour".to_string(),
             }),
         ),
     }

@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 const INPUT_BG: Color = Color::srgb(0.12, 0.14, 0.22);
 const INPUT_BG_FOCUS: Color = Color::srgb(0.18, 0.22, 0.35);
 const ACCENT_GOLD: Color = Color::srgb(0.95, 0.82, 0.45);
+const INPUT_BORDER_FOCUS: Color = Color::srgb(0.4, 0.6, 1.0);
+const INPUT_BORDER_NORMAL: Color = Color::srgb(0.25, 0.28, 0.35);
 
 pub struct SettingsPlugin;
 
@@ -19,17 +21,22 @@ impl Plugin for SettingsPlugin {
         app.init_resource::<SettingsState>()
             .init_resource::<AudioSettings>()
             .init_resource::<PasswordChannel>()
+            .init_resource::<UsernameChannel>()
             .init_resource::<AvatarPickChannel>()
             .init_resource::<AvatarPresetListChannel>()
             .init_resource::<AvatarPresetApplyChannel>()
             .init_resource::<AvatarPresetThumbChannel>()
             .init_resource::<AvatarRemoteLoadChannel>()
+            .init_resource::<AudioSettingsChannel>()
+            .init_resource::<CursorBlinkTimer>()
             .add_event::<PasswordResultEvent>()
+            .add_event::<UsernameResultEvent>()
             .add_event::<AvatarPickResultEvent>()
             .add_event::<AvatarPresetListEvent>()
             .add_event::<AvatarPresetApplyEvent>()
             .add_event::<AvatarPresetThumbEvent>()
             .add_event::<AvatarRemoteLoadEvent>()
+            .add_event::<AudioSettingsResultEvent>()
             .add_systems(OnEnter(AppState::Settings), setup_settings_ui)
             .add_systems(
                 Update,
@@ -39,14 +46,23 @@ impl Plugin for SettingsPlugin {
                     handle_input_click,
                     handle_text_input,
                     update_input_visual_state,
+                    update_cursor_blink,
                     handle_volume_buttons,
                     handle_avatar_pick_button,
                     handle_preset_avatar_button,
                     handle_open_preset_popup,
                     handle_close_preset_popup,
                     update_settings_ui,
+                )
+                    .run_if(in_state(AppState::Settings)),
+            )
+            .add_systems(
+                Update,
+                (
                     poll_password_results,
                     handle_password_result,
+                    poll_username_results,
+                    handle_username_result,
                     poll_avatar_pick_results,
                     handle_avatar_pick_result,
                     poll_avatar_preset_list_results,
@@ -63,6 +79,8 @@ impl Plugin for SettingsPlugin {
                     handle_avatar_preset_thumb_result,
                     poll_avatar_remote_load_results,
                     handle_avatar_remote_load_result,
+                    poll_audio_settings_results,
+                    handle_audio_settings_result,
                 )
                     .run_if(in_state(AppState::Settings)),
             )
@@ -105,6 +123,10 @@ enum InputText {
     Username,
     Password,
 }
+
+/// Curseur clignotant associé à un champ de saisie
+#[derive(Component)]
+struct InputCursor(InputField);
 
 #[derive(Component)]
 struct VolumeBarFill(AudioChannel);
@@ -162,6 +184,12 @@ struct PasswordResultEvent {
 }
 
 #[derive(Event, Clone)]
+struct UsernameResultEvent {
+    success: bool,
+    message: String,
+}
+
+#[derive(Event, Clone)]
 struct AvatarPickResultEvent {
     path: Option<String>,
     error: Option<String>,
@@ -195,6 +223,14 @@ struct AvatarRemoteLoadEvent {
     icon_url: Option<String>,
 }
 
+#[derive(Event, Clone)]
+struct AudioSettingsResultEvent {
+    success: bool,
+    message: String,
+    music_volume: Option<f32>,
+    sfx_volume: Option<f32>,
+}
+
 #[derive(Resource)]
 struct PasswordChannel {
     sender: Sender<PasswordResultEvent>,
@@ -205,6 +241,35 @@ impl Default for PasswordChannel {
     fn default() -> Self {
         let (sender, receiver) = unbounded();
         Self { sender, receiver }
+    }
+}
+
+#[derive(Resource)]
+struct UsernameChannel {
+    sender: Sender<UsernameResultEvent>,
+    receiver: Receiver<UsernameResultEvent>,
+}
+
+impl Default for UsernameChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+/// Timer pour le clignotement du curseur
+#[derive(Resource)]
+struct CursorBlinkTimer {
+    timer: Timer,
+    visible: bool,
+}
+
+impl Default for CursorBlinkTimer {
+    fn default() -> Self {
+        Self {
+            timer: Timer::from_seconds(0.5, TimerMode::Repeating),
+            visible: true,
+        }
     }
 }
 
@@ -274,6 +339,19 @@ impl Default for AvatarRemoteLoadChannel {
 }
 
 #[derive(Resource)]
+struct AudioSettingsChannel {
+    sender: Sender<AudioSettingsResultEvent>,
+    receiver: Receiver<AudioSettingsResultEvent>,
+}
+
+impl Default for AudioSettingsChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+#[derive(Resource)]
 struct SettingsState {
     username_input: String,
     avatar_path_input: String,
@@ -328,6 +406,7 @@ fn setup_settings_ui(
     mut images: ResMut<Assets<Image>>,
     avatar_preset_list_channel: Res<AvatarPresetListChannel>,
     avatar_remote_load_channel: Res<AvatarRemoteLoadChannel>,
+    audio_settings_channel: Res<AudioSettingsChannel>,
 ) {
     println!("[SETTINGS] LoggedUser.avatar_path actuel: '{}'", logged_user.avatar_path);
     settings_state.username_input = logged_user.username.clone();
@@ -338,6 +417,30 @@ fn setup_settings_ui(
     settings_state.sfx_volume = audio_settings.sfx_volume;
     settings_state.avatar_handle = None;
     settings_state.avatar_remote_in_flight = false;
+    
+    // Charger les paramètres audio depuis le serveur
+    if let Some(token) = session::load_token() {
+        let sender = audio_settings_channel.sender.clone();
+        let rt = get_runtime();
+        rt.spawn(async move {
+            let result = match network::get_audio_settings(token).await {
+                Ok(response) => AudioSettingsResultEvent {
+                    success: response.success,
+                    message: String::new(),
+                    music_volume: Some(response.music_volume),
+                    sfx_volume: Some(response.sfx_volume),
+                },
+                Err(e) => AudioSettingsResultEvent {
+                    success: false,
+                    message: e,
+                    music_volume: None,
+                    sfx_volume: None,
+                },
+            };
+            sender.send(result).ok();
+        });
+    }
+    
     let avatar_path = settings_state.avatar_path_input.trim().to_string();
     println!("[SETTINGS] Avatar path pour chargement: '{}'", avatar_path);
     if is_remote_avatar_path(&avatar_path) {
@@ -660,22 +763,45 @@ fn spawn_input_row(
                 justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
                 padding: UiRect::horizontal(Val::Px(12.0)),
+                border: UiRect::all(Val::Px(2.0)),
                 ..default()
             },
             BackgroundColor(INPUT_BG),
+            BorderColor(INPUT_BORDER_NORMAL),
+            BorderRadius::all(Val::Px(6.0)),
             SettingsScreen,
             field,
         ))
         .with_children(|input| {
+            // Conteneur pour le texte et le curseur
             input.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: 16.0,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
-                TextColor(Color::WHITE),
-                text_type,
-            ));
+            )).with_children(|row| {
+                row.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: 16.0,
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    text_type,
+                ));
+                // Curseur clignotant
+                row.spawn((
+                    Text::new("|"),
+                    TextFont {
+                        font_size: 16.0,
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    InputCursor(field),
+                    Visibility::Hidden,
+                ));
+            });
         });
 }
 
@@ -986,16 +1112,66 @@ fn handle_save_button(
     mut audio_settings: ResMut<AudioSettings>,
     settings_state: Res<SettingsState>,
     password_channel: Res<PasswordChannel>,
+    username_channel: Res<UsernameChannel>,
+    audio_settings_channel: Res<AudioSettingsChannel>,
 ) {
     for (interaction, mut color) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
                 *color = BackgroundColor(Color::srgb(0.5, 0.5, 0.5));
-                logged_user.username = settings_state.username_input.trim().to_string();
-                logged_user.avatar_path = settings_state.avatar_path_input.trim().to_string();
+                
+                // Mettre à jour les réglages audio localement
                 audio_settings.music_volume = settings_state.music_volume;
                 audio_settings.sfx_volume = settings_state.sfx_volume;
+                
+                // Sauvegarder les paramètres audio dans la BDD
+                if let Some(token) = session::load_token() {
+                    let sender = audio_settings_channel.sender.clone();
+                    let music_vol = settings_state.music_volume;
+                    let sfx_vol = settings_state.sfx_volume;
+                    let rt = get_runtime();
+                    rt.spawn(async move {
+                        let result = match network::update_audio_settings(token, music_vol, sfx_vol).await {
+                            Ok(response) => AudioSettingsResultEvent {
+                                success: response.success,
+                                message: response.message,
+                                music_volume: None,
+                                sfx_volume: None,
+                            },
+                            Err(e) => AudioSettingsResultEvent {
+                                success: false,
+                                message: e,
+                                music_volume: None,
+                                sfx_volume: None,
+                            },
+                        };
+                        sender.send(result).ok();
+                    });
+                }
 
+                // Mettre à jour le nom d'utilisateur si modifié
+                let new_username = settings_state.username_input.trim().to_string();
+                if !new_username.is_empty() && new_username != logged_user.username {
+                    if let Some(token) = session::load_token() {
+                        let sender = username_channel.sender.clone();
+                        let rt = get_runtime();
+                        rt.spawn(async move {
+                            let result = match network::change_username(token, new_username).await {
+                                Ok(response) => UsernameResultEvent {
+                                    success: response.success,
+                                    message: response.message,
+                                },
+                                Err(e) => UsernameResultEvent {
+                                    success: false,
+                                    message: e,
+                                },
+                            };
+                            sender.send(result).ok();
+                        });
+                    }
+                }
+
+                // Mettre à jour le mot de passe si fourni
                 let new_password = settings_state.password_input.trim().to_string();
                 if !new_password.is_empty() {
                     if let Some(token) = session::load_token() {
@@ -1016,6 +1192,9 @@ fn handle_save_button(
                         });
                     }
                 }
+
+                // Mettre à jour le chemin de l'avatar localement
+                logged_user.avatar_path = settings_state.avatar_path_input.trim().to_string();
             }
             Interaction::Hovered => {
                 *color = BackgroundColor(Color::srgb(0.3, 0.7, 1.0));
@@ -1034,6 +1213,10 @@ fn handle_input_click(
 ) {
     for (interaction, field) in &mut interaction_query {
         if *interaction == Interaction::Pressed {
+            // Si on clique sur le champ mot de passe, le vider
+            if *field == InputField::Password {
+                settings_state.password_input.clear();
+            }
             settings_state.focused_field = Some(*field);
         }
     }
@@ -1095,14 +1278,38 @@ fn handle_text_input(
 
 /// Met à jour le style visuel des champs selon le focus.
 fn update_input_visual_state(
-    mut input_query: Query<(&InputField, &mut BackgroundColor)>,
+    mut input_query: Query<(&InputField, &mut BackgroundColor, &mut BorderColor)>,
     settings_state: Res<SettingsState>,
 ) {
-    for (field, mut color) in &mut input_query {
+    for (field, mut color, mut border) in &mut input_query {
         if Some(*field) == settings_state.focused_field {
             *color = BackgroundColor(INPUT_BG_FOCUS);
+            *border = BorderColor(INPUT_BORDER_FOCUS);
         } else {
             *color = BackgroundColor(INPUT_BG);
+            *border = BorderColor(INPUT_BORDER_NORMAL);
+        }
+    }
+}
+
+/// Met à jour le clignotement du curseur dans les champs de saisie.
+fn update_cursor_blink(
+    time: Res<Time>,
+    mut cursor_timer: ResMut<CursorBlinkTimer>,
+    settings_state: Res<SettingsState>,
+    mut cursor_query: Query<(&InputCursor, &mut Visibility)>,
+) {
+    cursor_timer.timer.tick(time.delta());
+    
+    if cursor_timer.timer.just_finished() {
+        cursor_timer.visible = !cursor_timer.visible;
+    }
+
+    for (cursor, mut visibility) in &mut cursor_query {
+        if Some(cursor.0) == settings_state.focused_field && cursor_timer.visible {
+            *visibility = Visibility::Visible;
+        } else {
+            *visibility = Visibility::Hidden;
         }
     }
 }
@@ -1566,6 +1773,45 @@ fn handle_password_result(
                 *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
             }
             settings_state.password_input.clear();
+        } else {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = event.message.clone();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+            }
+        }
+    }
+}
+
+/// Transfère les résultats de changement de pseudo dans les events Bevy.
+fn poll_username_results(
+    username_channel: Res<UsernameChannel>,
+    mut events: EventWriter<UsernameResultEvent>,
+) {
+    while let Ok(result) = username_channel.receiver.try_recv() {
+        events.send(result);
+    }
+}
+
+/// Affiche le résultat du changement de pseudo.
+fn handle_username_result(
+    mut events: EventReader<UsernameResultEvent>,
+    mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
+    mut logged_user: ResMut<LoggedUser>,
+    settings_state: Res<SettingsState>,
+) {
+    for event in events.read() {
+        if event.success {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = event.message.clone();
+                *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+            }
+            // Mettre à jour le LoggedUser avec le nouveau pseudo
+            logged_user.username = settings_state.username_input.trim().to_string();
+        } else {
+            if let Ok((mut text, mut color)) = status_query.get_single_mut() {
+                **text = event.message.clone();
+                *color = TextColor(Color::srgb(1.0, 0.35, 0.35));
+            }
         }
     }
 }
@@ -1587,16 +1833,26 @@ fn update_settings_ui(
     for (mut text, input_type) in &mut text_query.p0() {
         match input_type {
             InputText::Username => {
+                let is_focused = settings_state.focused_field == Some(InputField::Username);
                 let value = if settings_state.username_input.is_empty() {
-                    "Entrer un pseudo...".to_string()
+                    if is_focused {
+                        "".to_string()
+                    } else {
+                        "Entrer un pseudo...".to_string()
+                    }
                 } else {
                     settings_state.username_input.clone()
                 };
                 **text = value;
             }
             InputText::Password => {
+                let is_focused = settings_state.focused_field == Some(InputField::Password);
                 let value = if settings_state.password_input.is_empty() {
-                    "Nouveau mot de passe...".to_string()
+                    if is_focused {
+                        "".to_string()
+                    } else {
+                        "Nouveau mot de passe...".to_string()
+                    }
                 } else {
                     "•".repeat(settings_state.password_input.chars().count())
                 };
@@ -1682,4 +1938,39 @@ fn load_avatar_from_bytes(bytes: &[u8], images: &mut Assets<Image>) -> Result<Ha
         .map_err(|_| "Format d'image invalide".to_string())?;
     let image = Image::from_dynamic(dynamic, true, RenderAssetUsages::RENDER_WORLD);
     Ok(images.add(image))
+}
+
+/// Transfère les résultats des paramètres audio dans les events Bevy.
+fn poll_audio_settings_results(
+    audio_settings_channel: Res<AudioSettingsChannel>,
+    mut events: EventWriter<AudioSettingsResultEvent>,
+) {
+    while let Ok(result) = audio_settings_channel.receiver.try_recv() {
+        events.send(result);
+    }
+}
+
+/// Applique les paramètres audio chargés depuis le serveur.
+fn handle_audio_settings_result(
+    mut events: EventReader<AudioSettingsResultEvent>,
+    mut settings_state: ResMut<SettingsState>,
+    mut audio_settings: ResMut<AudioSettings>,
+) {
+    for event in events.read() {
+        if event.success {
+            // Mettre à jour avec les valeurs du serveur si présentes
+            if let Some(music_volume) = event.music_volume {
+                settings_state.music_volume = music_volume;
+                audio_settings.music_volume = music_volume;
+            }
+            if let Some(sfx_volume) = event.sfx_volume {
+                settings_state.sfx_volume = sfx_volume;
+                audio_settings.sfx_volume = sfx_volume;
+            }
+            println!("[SETTINGS] Paramètres audio chargés: music={}, sfx={}", 
+                     settings_state.music_volume, settings_state.sfx_volume);
+        } else if !event.message.is_empty() {
+            println!("[SETTINGS] Erreur paramètres audio: {}", event.message);
+        }
+    }
 }

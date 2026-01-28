@@ -4,6 +4,17 @@
 USE lidem_game;
 
 -- ============================================
+-- TABLE USER_SETTINGS (créée ici pour les BDD existantes)
+-- ============================================
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id BIGINT PRIMARY KEY,
+    music_volume FLOAT DEFAULT 0.5,
+    sfx_volume FLOAT DEFAULT 0.5,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================
 -- CARTES (6 unités)
 -- ============================================
 
