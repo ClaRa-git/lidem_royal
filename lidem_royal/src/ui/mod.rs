@@ -3,6 +3,8 @@ mod end_game;
 mod home;
 mod loading;
 mod login;
+mod arena;
+pub mod profile;
 mod shop;
 mod settings;
 mod timer;
