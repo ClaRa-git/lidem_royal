@@ -376,7 +376,7 @@ fn setup_settings_ui(
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("Parametres"),
+                Text::new("Paramètres"),
                 TextFont {
                     font_size: 48.0,
                     ..default()
@@ -422,51 +422,6 @@ fn setup_settings_ui(
             ));
 
             spawn_avatar_picker(parent, settings_state.avatar_handle.clone());
-
-            parent
-                .spawn((
-                    Node {
-                        width: Val::Percent(70.0),
-                        height: Val::Px(28.0),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        margin: UiRect::top(Val::Px(12.0)),
-                        ..default()
-                    },
-                    SettingsScreen,
-                ))
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new("Avatars prédéfinis"),
-                        TextFont {
-                            font_size: 18.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.85, 0.9, 0.95)),
-                    ));
-
-                    row.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::horizontal(Val::Px(10.0)),
-                            height: Val::Px(28.0),
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.25, 0.65, 1.0)),
-                        PresetOpenButton,
-                    ))
-                    .with_children(|button| {
-                        button.spawn((
-                            Text::new("Choisir"),
-                            TextFont {
-                                font_size: 12.0,
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-                });
 
             spawn_input_row(
                 parent,
@@ -631,7 +586,7 @@ fn setup_settings_ui(
                     panel.spawn((
                         Node {
                             width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
+                            height: Val::Percent(80.0),
                             flex_direction: FlexDirection::Row,
                             flex_wrap: FlexWrap::Wrap,
                             align_items: AlignItems::FlexStart,
@@ -645,6 +600,31 @@ fn setup_settings_ui(
                         },
                         PresetListContainer,
                     ));
+
+                    panel
+                        .spawn((
+                            Button,
+                            Node {
+                                width: Val::Percent(100.0),
+                                height: Val::Px(40.0),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                margin: UiRect::top(Val::Px(8.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
+                            AvatarPickButton,
+                        ))
+                        .with_children(|button| {
+                            button.spawn((
+                                Text::new("Choisir depuis un fichier..."),
+                                TextFont {
+                                    font_size: 16.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                            ));
+                        });
                 });
         });
 
@@ -843,7 +823,7 @@ fn spawn_avatar_picker(parent: &mut ChildBuilder, avatar_handle: Option<Handle<I
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
-                    AvatarPickButton,
+                    PresetOpenButton,
                 ))
                 .with_children(|button| {
                     button.spawn((
@@ -1205,6 +1185,7 @@ fn handle_avatar_pick_result(
     mut settings_state: ResMut<SettingsState>,
     mut images: ResMut<Assets<Image>>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
+    mut popup_query: Query<&mut Visibility, With<PresetPopup>>,
 ) {
     for event in events.read() {
         settings_state.avatar_pick_in_flight = false;
@@ -1225,6 +1206,10 @@ fn handle_avatar_pick_result(
                 if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                     **text = "Avatar mis à jour".to_string();
                     *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+                }
+                // Fermer la popup après sélection réussie
+                for mut visibility in &mut popup_query {
+                    *visibility = Visibility::Hidden;
                 }
             }
             Err(message) => {
@@ -1517,6 +1502,7 @@ fn handle_avatar_preset_apply_result(
     mut images: ResMut<Assets<Image>>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<SettingsStatusMessage>>,
     mut logged_user: ResMut<LoggedUser>,
+    mut popup_query: Query<&mut Visibility, With<PresetPopup>>,
 ) {
     for event in events.read() {
         if !event.success {
@@ -1540,6 +1526,10 @@ fn handle_avatar_preset_apply_result(
                     if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                         **text = event.message.clone();
                         *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
+                    }
+                    // Fermer la popup après sélection réussie
+                    for mut visibility in &mut popup_query {
+                        *visibility = Visibility::Hidden;
                     }
                 }
                 Err(message) => {
