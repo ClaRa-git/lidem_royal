@@ -190,6 +190,10 @@ struct ConfirmQuitButton;
 #[derive(Component)]
 struct CancelQuitButton;
 
+/// Marqueur pour la musique de combat (en boucle pendant la partie).
+#[derive(Component)]
+struct BattleMusic;
+
 // Card drag & drop components
 #[derive(Component)]
 struct CardDragPreview;
@@ -355,6 +359,15 @@ fn setup_arena(
              ..Default::default()
          },
          Transform::from_xyz(0.0, 0.0, 0.0),
+         ArenaScreen,
+     ));
+
+     // Musique de combat en boucle
+     let music_handle = asset_server.load("sounds/music_battle.mp3");
+     commands.spawn((
+         AudioPlayer::new(music_handle),
+         PlaybackSettings::LOOP,
+         BattleMusic,
          ArenaScreen,
      ));
 
@@ -1043,7 +1056,16 @@ fn process_death_timer_system(
 
 /* ===================== Cleanup ===================== */
 
-fn cleanup_arena(mut commands: Commands, query: Query<Entity, With<ArenaScreen>>) {
+fn cleanup_arena(
+    mut commands: Commands,
+    query: Query<Entity, With<ArenaScreen>>,
+    music_query: Query<Entity, With<BattleMusic>>,
+) {
+    // Arrêter la musique de combat
+    for entity in &music_query {
+        commands.entity(entity).despawn();
+    }
+    // Nettoyer les entités de l'arène
     for entity in &query {
         commands.entity(entity).despawn_recursive();
     }
