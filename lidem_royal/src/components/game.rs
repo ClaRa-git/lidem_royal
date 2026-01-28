@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use crate::components::{card::DeckCard, elixir::ElixirBar};
 
+/*
 pub fn play_card_system(
     mut interaction_query: Query<
         (&Interaction, &DeckCard, &mut BorderColor),
@@ -38,3 +39,6 @@ pub fn play_card_system(
         }
     }
 }
+     
+*/ 
+

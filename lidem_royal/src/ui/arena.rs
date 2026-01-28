@@ -2,7 +2,8 @@ use super::AppState;
 use bevy::prelude::*;
 
 use crate::components::{
-    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    deck_battle::{setup_deck_ui, deck_cooldown_system, setup_elixir_bar,CARD_IMAGES},
+    card::DeckCard,
     elixir::elixir_regen_system,
     game::play_card_system,
 };
@@ -61,7 +62,7 @@ impl ArenaGrid {
         // Calculer la zone de jeu en pixels
         let play_area_width = (PLAY_AREA_RIGHT - PLAY_AREA_LEFT) * window_width;
         let play_area_height = (PLAY_AREA_BOTTOM - PLAY_AREA_TOP) * window_height;
-        
+
         // Position du coin supérieur gauche de la zone de jeu (en coordonnées centrées)
         let play_area_x = -window_width / 2.0 + PLAY_AREA_LEFT * window_width;
         let play_area_y = window_height / 2.0 - PLAY_AREA_TOP * window_height;
@@ -173,7 +174,7 @@ impl Plugin for ArenaPlugin {
             .add_systems(OnEnter(AppState::Arena), setup_grid.after(setup_arena))
             .add_systems(OnExit(AppState::Arena), cleanup_arena)
             .add_systems(OnEnter(AppState::Arena), (setup_deck_ui, setup_elixir_bar))
-            .add_systems(Update, (elixir_regen_system, play_card_system));
+            .add_systems(Update, (elixir_regen_system, deck_cooldown_system, play_card_system));
     }
 }
 
