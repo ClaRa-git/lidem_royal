@@ -3,6 +3,7 @@ use crate::client::network::{fetch_user_card_ids, fetch_all_cards, Card};
 use crate::client::session;
 use crate::components::card::CardComponent;
 use crate::constants::BACKGROUND_DIRECTORY;
+use crate::ui::components::navbar::spawn_navbar;
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -31,7 +32,7 @@ impl Plugin for CollectionPlugin {
             .init_resource::<CollectionState>()
             .init_resource::<CollectionScrollTracking>()
             .add_systems(OnEnter(AppState::Collection), (setup_collection_ui, load_user_cards))
-            .add_systems(Update, (poll_user_cards, refresh_collection_display, collection_scroll_system).run_if(in_state(AppState::Collection)))
+            .add_systems(Update, (poll_user_cards, refresh_collection_display, collection_scroll_system, update_background).run_if(in_state(AppState::Collection)))
             .add_systems(OnExit(AppState::Collection), cleanup_collection_ui);
     }
 }
@@ -86,6 +87,9 @@ struct CollectionState {
 
 #[derive(Component)]
 struct CollectionScreen;
+
+#[derive(Component)]
+struct CollectionBackground;
 
 #[derive(Component)]
 struct OwnedCardsSection;
@@ -217,6 +221,7 @@ fn setup_collection_ui(
         },
         GlobalZIndex(-10),
         CollectionScreen,
+        CollectionBackground,
     ));
     
     // Camera
@@ -343,13 +348,16 @@ fn setup_collection_ui(
                         justify_content: JustifyContent::Center,
                         column_gap: Val::Px(15.0),
                         row_gap: Val::Px(15.0),
-                        margin: UiRect::bottom(Val::Px(20.0)),
+                        margin: UiRect::bottom(Val::Px(120.0)), // Plus d'espace pour la navbar
                         min_height: Val::Px(50.0),
                         ..default()
                     },
                     UnownedCardsSection,
                 ));
             });
+
+            // Navbar
+            spawn_navbar(parent, &asset_server);
         });
 }
 
@@ -549,8 +557,9 @@ fn collection_scroll_system(
     mut cursor_evr: EventReader<CursorMoved>,
     mut scroll_tracking: ResMut<CollectionScrollTracking>,
     mut container_query: Query<(&mut ScrollableContainer, &Children)>,
-    mut content_query: Query<(&mut Node, &ComputedNode), With<ScrollableContent>>,
+    mut content_query: Query<&mut Node, With<ScrollableContent>>,
     window_query: Query<&Window>,
+    state: Res<CollectionState>,
 ) {
     let mut scroll_delta = 0.0;
 
@@ -583,23 +592,65 @@ fn collection_scroll_system(
     }
 
     if scroll_delta != 0.0 {
-        let window_height = window_query.single().height();
+        let window = window_query.single();
+        let window_height = window.height();
+        let window_width = window.width();
+        
+        // Calculate content height based on number of cards
+        // Card height: 150px, gap: 15px, cards per row depends on width
+        let card_width = 110.0 + 15.0; // card + gap
+        let max_content_width = 800.0_f32.min(window_width - 40.0);
+        let cards_per_row = (max_content_width / card_width).floor().max(1.0) as usize;
+        
+        let total_cards = state.all_cards.len();
+        let rows = (total_cards as f32 / cards_per_row as f32).ceil();
+        
+        // Header (title + sections) ~200px + card rows * (150 + 15) + bottom margin 120px
+        let estimated_content_height = 200.0 + rows * 165.0 + 120.0;
+        
+        // Account for navbar height (~17% of window)
+        let navbar_height = window_height * 0.17;
+        let visible_height = window_height - navbar_height;
+        
+        let max_scroll = (estimated_content_height - visible_height).max(0.0);
         
         for (mut container, children) in &mut container_query {
+            container.max_scroll = max_scroll;
+            
+            // Update scroll position (clamped between 0 and -max_scroll)
+            container.position += scroll_delta;
+            container.position = container.position.min(0.0).max(-max_scroll);
+            
             for &child in children.iter() {
-                if let Ok((mut content_node, computed)) = content_query.get_mut(child) {
-                    // Calculate max scroll based on content height
-                    let content_height = computed.size().y;
-                    let max_scroll = (content_height - window_height + 100.0).max(0.0);
-                    container.max_scroll = max_scroll;
-                    
-                    // Update scroll position
-                    container.position += scroll_delta;
-                    container.position = container.position.min(0.0).max(-max_scroll);
-                    
+                if let Ok(mut content_node) = content_query.get_mut(child) {
                     content_node.top = Val::Px(container.position);
                 }
             }
+        }
+    }
+}
+
+fn update_background(
+    window_query: Query<&Window>,
+    mut bg_query: Query<&mut ImageNode, With<CollectionBackground>>,
+    asset_server: Res<AssetServer>,
+) {
+    let window = window_query.single();
+    let is_mobile = window.width() < 600.0;
+    let is_tablet = window.width() >= 600.0 && window.width() < 900.0;
+    
+    let image_name = if is_mobile || is_tablet {
+        "background-vertical-9_16e.png"
+    } else {
+        "background.png"
+    };
+    
+    let image_path = format!("{}{}", BACKGROUND_DIRECTORY, image_name);
+    
+    for mut bg in &mut bg_query {
+        let new_image = asset_server.load(&image_path);
+        if bg.image.id() != new_image.id() {
+            bg.image = new_image;
         }
     }
 }
