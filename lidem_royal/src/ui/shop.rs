@@ -108,7 +108,7 @@ impl CardFilter {
 }
 
 fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_state: Res<ShopState>) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     let background_image = asset_server.load("ui/boutique_page/boutique_background.png");
 
     commands.spawn((Camera2d, ShopScreen));
@@ -506,7 +506,7 @@ fn spawn_card_item(parent: &mut ChildBuilder, card: &network::Card, asset_server
             ))
             .with_children(|parent| {
                 parent.spawn((
-                    Text::new(format!("ACHETER\n🪙 {} OR", gold_cost)),
+                    Text::new(format!("ACHETER\n {} COOKS", gold_cost)),
                     TextFont {
                         font: font.clone(),
                         font_size: 16.0,

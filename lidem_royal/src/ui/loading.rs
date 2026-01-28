@@ -139,7 +139,7 @@ fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Insert the UiAssetCache resource to start loading assets
     commands.insert_resource(UiAssetCache::load(&asset_server));
     
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
 
     commands.spawn((Camera2d, LoadingScreen));
 
