@@ -17,6 +17,11 @@ pub const GRID_ROWS: usize = 88;        // Nombre de lignes
 const GRID_LINE_WIDTH: f32 = 1.0;       // Épaisseur des lignes de la grille
 const GRID_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.5); // Couleur des lignes (blanc semi-transparent)
 
+// Health bar sizing (modifiable)
+const HEALTH_BAR_WIDTH: f32 = 20.0;
+const HEALTH_BAR_HEIGHT: f32 = 4.0;
+const HEALTH_BAR_Y_OFFSET: f32 = 22.0;
+
 // Zone de jeu (en pourcentage de l'écran) - À ajuster selon votre image
 const PLAY_AREA_LEFT: f32 = 0.33;       // 10% depuis la gauche
 const PLAY_AREA_RIGHT: f32 = 0.63;      // 90% depuis la gauche (donc 80% de largeur)
@@ -201,6 +206,7 @@ struct DragState {
 struct Troop {
     id: usize,
     health: f32,
+    max_health: f32,
 }
 
 #[derive(Component)]
@@ -214,6 +220,17 @@ struct TroopAnimation {
     current_frame: usize,
     frames: Vec<Handle<Image>>,
 }
+
+// Health bar components (children of a Troop entity)
+#[derive(Component)]
+struct HealthBarBg;
+
+#[derive(Component)]
+struct HealthBarFg;
+
+// Timer used to fade-out and despawn dead troops
+#[derive(Component)]
+struct DeathTimer(Timer);
 
 // Card data structure
 struct CardData {
@@ -295,7 +312,10 @@ impl Plugin for ArenaPlugin {
                     handle_card_drag,
                     spawn_troop_system,
                     troop_movement_system,
+                    update_health_bars_system,
                     troop_animation_system,
+                    handle_deaths_system,
+                    process_death_timer_system,
                 ).run_if(in_state(AppState::Arena))
             )
             .add_systems(OnExit(AppState::Arena), cleanup_arena);
@@ -868,6 +888,7 @@ fn spawn_troop_system(
             Troop {
                 id: event.card_id,
                 health: 100.0,
+                max_health: 100.0,
             },
             TroopMovement {
                 direction: Vec2::new(0.0, -1.0), // Downward toward enemy
@@ -878,7 +899,32 @@ fn spawn_troop_system(
                 frames,
             },
             ArenaScreen,
-        ));
+        ))
+        .with_children(|parent| {
+            // Background bar (full width)
+            parent.spawn((
+                Sprite {
+                    color: Color::srgba(0.15, 0.15, 0.15, 1.0),
+                    custom_size: Some(Vec2::new(HEALTH_BAR_WIDTH, HEALTH_BAR_HEIGHT)),
+                    ..Default::default()
+                },
+                Transform::from_xyz(0.0, HEALTH_BAR_Y_OFFSET, 1.0),
+                Visibility::Visible,
+                HealthBarBg,
+            ));
+
+            // Foreground bar (scaled with health) - blue
+            parent.spawn((
+                Sprite {
+                    color: Color::srgba(0.2, 0.6, 1.0, 1.0),
+                    custom_size: Some(Vec2::new(HEALTH_BAR_WIDTH, HEALTH_BAR_HEIGHT)),
+                    ..Default::default()
+                },
+                Transform::from_xyz(0.0, HEALTH_BAR_Y_OFFSET, 2.0),
+                Visibility::Visible,
+                HealthBarFg,
+            ));
+        });
     }
 }
 
@@ -923,6 +969,74 @@ fn troop_animation_system(
         if animation.timer.just_finished() {
             animation.current_frame = (animation.current_frame + 1) % animation.frames.len();
             sprite.image = animation.frames[animation.current_frame].clone();
+        }
+    }
+}
+
+/// Met à jour la taille de la barre de vie (foreground) en fonction de la vie actuelle
+fn update_health_bars_system(
+    troop_query: Query<(&Troop, &Children), With<Troop>>,
+    mut fg_query: Query<(&mut Sprite, &mut Transform), With<HealthBarFg>>,
+) {
+    for (troop, children) in troop_query.iter() {
+        let pct = if troop.max_health > 0.0 {
+            (troop.health / troop.max_health).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        for &child in children.iter() {
+            if let Ok((mut sprite, mut transform)) = fg_query.get_mut(child) {
+                let full_width = HEALTH_BAR_WIDTH;
+                let height = HEALTH_BAR_HEIGHT;
+                let new_width = full_width * pct;
+                sprite.custom_size = Some(Vec2::new(new_width, height));
+
+                // Anchor the left edge by shifting the sprite's center as it shrinks
+                // so the visual shrink appears from right to left.
+                let offset_x = -((full_width - new_width) / 2.0);
+                transform.translation.x = offset_x;
+            }
+        }
+    }
+}
+
+/// Détecte les troupes dont la vie est à zéro et démarre leur timer de mort
+fn handle_deaths_system(
+    mut commands: Commands,
+    query: Query<(Entity, &Troop, Option<&DeathTimer>)>,
+) {
+    for (entity, troop, death_opt) in query.iter() {
+        if troop.health <= 0.0 && death_opt.is_none() {
+            // Ajouter DeathTimer et stopper le mouvement
+            commands.entity(entity).insert(DeathTimer(Timer::from_seconds(0.6, TimerMode::Once)));
+            commands.entity(entity).remove::<TroopMovement>();
+        }
+    }
+}
+
+/// Traite le fade-out et le despawn après la mort
+fn process_death_timer_system(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut query: Query<(Entity, &mut DeathTimer, &mut Sprite), With<Troop>>,
+) {
+    for (entity, mut death_timer, mut sprite) in query.iter_mut() {
+        death_timer.0.tick(time.delta());
+
+        // Ratio d'achèvement [0..1]
+        let ratio = if death_timer.0.duration().as_secs_f32() > 0.0 {
+            (death_timer.0.elapsed().as_secs_f32() / death_timer.0.duration().as_secs_f32()).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        let alpha = 1.0 - ratio;
+    // Use white with varying alpha for fade-out (keeps it simple)
+    sprite.color = Color::srgba(1.0, 1.0, 1.0, alpha);
+
+        if death_timer.0.finished() {
+            commands.entity(entity).despawn_recursive();
         }
     }
 }
