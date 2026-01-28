@@ -789,18 +789,17 @@ fn handle_card_drag(
                 .viewport_to_world_2d(camera_transform, cursor_pos)
                 .unwrap_or(Vec2::ZERO);
 
-            // Check if in valid zone (upper half = player zone)
-            let is_in_player_zone = if let Some((_, row)) = grid.screen_to_grid(world_pos) {
-                row < grid.cells.len() / 2
-            } else {
-                world_pos.y > 0.0
-            };
-
-            if is_in_player_zone {
-                event_writer.send(PlayCardEvent {
-                    card_id: drag_state.card_id,
-                    position: world_pos,
-                });
+            // Check if position is inside the grid AND in player zone (upper half)
+            if let Some((col, row)) = grid.screen_to_grid(world_pos) {
+                // Only allow placement in player zone (upper half of grid)
+                if row < grid.cells.len() / 2 {
+                    // Snap to grid center
+                    let snapped_pos = grid.grid_to_screen(col, row);
+                    event_writer.send(PlayCardEvent {
+                        card_id: drag_state.card_id,
+                        position: snapped_pos,
+                    });
+                }
             }
         }
 
@@ -822,11 +821,26 @@ fn spawn_troop_system(
     mut commands: Commands,
     mut event_reader: EventReader<PlayCardEvent>,
     asset_server: Res<AssetServer>,
+    mut elixir_query: Query<&mut crate::components::elixir::ElixirBar>,
 ) {
     let cards = CardData::get_test_cards();
 
     for event in event_reader.read() {
         let card_data = &cards[event.card_id];
+
+        // Check if player has enough elixir
+        if let Ok(mut elixir) = elixir_query.get_single_mut() {
+            if elixir.current < card_data.cost {
+                // Not enough elixir, skip this card
+                continue;
+            }
+            // Consume elixir
+            elixir.current -= card_data.cost;
+        } else {
+            // No elixir bar found, skip
+            continue;
+        }
+
         let troop_id = card_data.troop_id.as_str();
 
         let total_frames = match troop_id {
@@ -872,6 +886,7 @@ fn troop_movement_system(
     time: Res<Time>,
     mut troop_query: Query<(&TroopMovement, &mut Transform), With<Troop>>,
     paused: Res<GamePaused>,
+    grid: Res<ArenaGrid>,
 ) {
     if paused.0 {
         return;
@@ -880,8 +895,16 @@ fn troop_movement_system(
     let speed = 50.0; // pixels per second
 
     for (movement, mut transform) in troop_query.iter_mut() {
-        transform.translation.x += movement.direction.x * speed * time.delta_secs();
-        transform.translation.y += movement.direction.y * speed * time.delta_secs();
+        // Calculate new position
+        let new_x = transform.translation.x + movement.direction.x * speed * time.delta_secs();
+        let new_y = transform.translation.y + movement.direction.y * speed * time.delta_secs();
+        let new_pos = Vec2::new(new_x, new_y);
+
+        // Only move if the new position is inside the grid
+        if grid.screen_to_grid(new_pos).is_some() {
+            transform.translation.x = new_x;
+            transform.translation.y = new_y;
+        }
     }
 }
 

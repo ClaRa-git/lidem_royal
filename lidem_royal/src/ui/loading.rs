@@ -84,6 +84,7 @@ struct LoadingStatusText;
 struct SessionCheckResult {
     has_session: bool,
     username: Option<String>,
+    icon_url: Option<String>,
 }
 
 #[derive(Resource)]
@@ -356,11 +357,13 @@ fn check_session(session_channel: Res<SessionCheckChannel>) {
             match network::verify_session(token).await {
                 Ok(response) if response.success => {
                     println!("[LOADING] Session valide: {:?}", response.username);
+                    println!("[LOADING] icon_url reçu: {:?}", response.icon_url);
                     send_result_with_delay(
                         sender,
                         SessionCheckResult {
                             has_session: true,
                             username: response.username,
+                            icon_url: response.icon_url,
                         },
                     )
                     .await;
@@ -372,6 +375,7 @@ fn check_session(session_channel: Res<SessionCheckChannel>) {
                         SessionCheckResult {
                             has_session: false,
                             username: None,
+                            icon_url: None,
                         },
                     )
                     .await;
@@ -388,6 +392,7 @@ fn check_session(session_channel: Res<SessionCheckChannel>) {
                 SessionCheckResult {
                     has_session: false,
                     username: None,
+                    icon_url: None,
                 },
             )
             .await;
@@ -484,6 +489,7 @@ fn handle_session_result(
         progress.session_result = Some(SessionCheckResult {
             has_session: false,
             username: None,
+            icon_url: None,
         });
     }
 
@@ -492,6 +498,12 @@ fn handle_session_result(
             if let Some(username) = event.username {
                 println!("[LOADING] Auto-login réussi: {}", username);
                 logged_user.username = username;
+                if let Some(icon_url) = event.icon_url {
+                    println!("[LOADING] Avatar path appliqué: {}", icon_url);
+                    logged_user.avatar_path = icon_url;
+                } else {
+                    println!("[LOADING] Aucun icon_url reçu");
+                }
                 next_state.set(AppState::Home);
             } else {
                 next_state.set(AppState::Login);

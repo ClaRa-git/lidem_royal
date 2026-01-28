@@ -36,6 +36,7 @@ struct AuthResponse {
     message: String,
     user_id: Option<i64>,
     token: Option<String>,
+    icon_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +48,7 @@ struct VerifySessionRequest {
 struct VerifySessionResponse {
     success: bool,
     username: Option<String>,
+    icon_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +226,7 @@ async fn register(
                 message: "Username et password requis".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -236,6 +239,7 @@ async fn register(
                 message: "Username trop court (min 3 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -248,6 +252,7 @@ async fn register(
                 message: "Password trop court (min 6 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -260,6 +265,7 @@ async fn register(
                 message: "Username trop long (max 20 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -272,6 +278,7 @@ async fn register(
                 message: "Password trop long (max 30 caractères)".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -287,6 +294,7 @@ async fn register(
                     message: "Erreur lors du hashage".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -312,6 +320,7 @@ async fn register(
                     message: "Compte créé avec succès".to_string(),
                     user_id: Some(user_id),
                     token,
+                    icon_url: None,
                 }),
             )
         }
@@ -322,6 +331,7 @@ async fn register(
                 message: "Username déjà pris".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         ),
     }
@@ -341,6 +351,7 @@ async fn login(
                 message: "Username et password requis".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         );
     }
@@ -356,6 +367,7 @@ async fn login(
                     message: "Username ou password incorrect".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -367,6 +379,7 @@ async fn login(
                     message: "Erreur serveur".to_string(),
                     user_id: None,
                     token: None,
+                    icon_url: None,
                 }),
             )
         }
@@ -390,6 +403,7 @@ async fn login(
                 message: "Login réussi".to_string(),
                 user_id: Some(user.id),
                 token,
+                icon_url: user.icon_url.clone(),
             }),
         )
     } else {
@@ -400,6 +414,7 @@ async fn login(
                 message: "Username ou password incorrect".to_string(),
                 user_id: None,
                 token: None,
+                icon_url: None,
             }),
         )
     }
@@ -411,18 +426,27 @@ async fn verify_session(
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
     match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(session_data)) => (
-            StatusCode::OK,
-            Json(VerifySessionResponse {
-                success: true,
-                username: Some(session_data.username),
-            }),
-        ),
+        Ok(Some(username)) => {
+            let icon_url = match services::user_service::get_user_by_username(&state.db, &username).await {
+                Ok(Some(user)) => user.icon_url,
+                _ => None,
+            };
+
+            (
+                StatusCode::OK,
+                Json(VerifySessionResponse {
+                    success: true,
+                    username: Some(username),
+                    icon_url,
+                }),
+            )
+        }
         _ => (
             StatusCode::UNAUTHORIZED,
             Json(VerifySessionResponse {
                 success: false,
                 username: None,
+                icon_url: None,
             }),
         ),
     }
