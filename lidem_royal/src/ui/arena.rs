@@ -451,6 +451,10 @@ struct ConfirmQuitButton;
 #[derive(Component)]
 struct CancelQuitButton;
 
+/// Marqueur pour la musique de combat (en boucle pendant la partie).
+#[derive(Component)]
+struct BattleMusic;
+
 // Card drag & drop components
 #[derive(Component)]
 struct CardDragPreview;
@@ -711,6 +715,15 @@ fn setup_arena(
      // --- Spawner les tours ---
     spawn_towers(&mut commands, &arena_grid);
 
+     // Musique de combat en boucle
+     let music_handle = asset_server.load("sounds/music_battle.mp3");
+     commands.spawn((
+         AudioPlayer::new(music_handle),
+         PlaybackSettings::LOOP,
+         BattleMusic,
+         ArenaScreen,
+     ));
+
     // --- Grid & UI (utiliser l'instance locale arena_grid) ---
      let grid = &arena_grid;
      let cell_width = grid.cell_width;
@@ -916,6 +929,7 @@ fn handle_button_clicks(
 /* ===================== Quit Popup ===================== */
 
 fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     commands
         .spawn((
             Node {
@@ -948,6 +962,7 @@ fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
                     popup.spawn((
                         Text::new("Êtes-vous sûr de vouloir quitter votre partie ?"),
                         TextFont {
+                            font: font.clone(),
                             font_size: 20.0,
                             ..default()
                         },
@@ -967,13 +982,13 @@ fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
                                 buttons,
                                 "Oui",
                                 ConfirmQuitButton,
-                                asset_server,
+                                &font,
                             );
                             spawn_popup_button(
                                 buttons,
                                 "Non",
                                 CancelQuitButton,
-                                asset_server,
+                                &font,
                             );
                         });
                 });
@@ -984,7 +999,7 @@ fn spawn_popup_button<C: Component>(
     parent: &mut ChildBuilder,
     label: &str,
     component: C,
-    _asset_server: &Res<AssetServer>,
+    font: &Handle<Font>,
 ) {
     parent
         .spawn((
@@ -1003,6 +1018,7 @@ fn spawn_popup_button<C: Component>(
             b.spawn((
                 Text::new(label),
                 TextFont {
+                    font: font.clone(),
                     font_size: 18.0,
                     ..default()
                 },
@@ -1977,7 +1993,16 @@ fn damage_text_system(
 
 /* ===================== Cleanup ===================== */
 
-fn cleanup_arena(mut commands: Commands, query: Query<Entity, With<ArenaScreen>>) {
+fn cleanup_arena(
+    mut commands: Commands,
+    query: Query<Entity, With<ArenaScreen>>,
+    music_query: Query<Entity, With<BattleMusic>>,
+) {
+    // Arrêter la musique de combat
+    for entity in &music_query {
+        commands.entity(entity).despawn();
+    }
+    // Nettoyer les entités de l'arène
     for entity in &query {
         commands.entity(entity).despawn_recursive();
     }
