@@ -4,26 +4,36 @@ use bevy::time::{Timer, TimerMode};
 #[derive(Component)]
 pub struct DeckCard {
     pub id: usize,
-    pub cooldown:  Option<Timer>,
-    pub cooldown_ui: Option<Entity>, // new: overlay node for cooldown
+    pub cooldown: Option<Timer>,
+    pub cooldown_ui: Option<Entity>, // overlay entity
+    pub blocked_until_elixir: Option<f32>,
+}
+
+impl Clone for DeckCard {
+    fn clone(&self) -> Self {
+        DeckCard {
+            id: self.id,
+            cooldown: None,
+            cooldown_ui: None,
+            blocked_until_elixir: None,
+        }
+    }
 }
 
 impl DeckCard {
-    /// Create a new DeckCard
     pub fn new(id: usize) -> Self {
         DeckCard {
             id,
             cooldown: None,
             cooldown_ui: None,
+            blocked_until_elixir: None,
         }
     }
 
-    /// Start the cooldown for this card
-    pub fn start_cooldown(&mut self, duration: f32) {
-        self.cooldown = Some(Timer::from_seconds(duration, TimerMode::Once));
+    pub fn start_cooldown(&mut self, seconds: f32) {
+        self.cooldown = Some(Timer::from_seconds(seconds, TimerMode::Once));
     }
 
-    /// Check if the cooldown has finished
     pub fn is_ready(&self) -> bool {
         self.cooldown.as_ref().map_or(true, |t| t.finished())
     }

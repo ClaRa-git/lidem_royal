@@ -174,7 +174,9 @@ impl Plugin for ArenaPlugin {
             .add_systems(OnEnter(AppState::Arena), setup_grid.after(setup_arena))
             .add_systems(OnExit(AppState::Arena), cleanup_arena)
             .add_systems(OnEnter(AppState::Arena), (setup_deck_ui, setup_elixir_bar))
-            .add_systems(Update, (elixir_regen_system, deck_cooldown_system, play_card_system));
+            .add_systems(Update, elixir_regen_system.run_if(in_state(AppState::Arena)))
+            .add_systems(Update, deck_cooldown_system.run_if(in_state(AppState::Arena)))
+            .add_systems(Update, play_card_system.run_if(in_state(AppState::Arena)));
     }
 }
 
