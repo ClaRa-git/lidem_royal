@@ -403,7 +403,7 @@ pub async fn get_user_cooks(token: String) -> Result<u32, String> {
     let client = reqwest::Client::new();
     
     let response = client
-        .get(format!("{}/api/user/cooks", get_base_url()))
+        .get(format!("{}/api/user/cooks", server_url()))
         .header("Authorization", format!("Bearer {}", token))
         .send()
         .await
@@ -430,7 +430,7 @@ pub async fn update_user_cooks(token: String, cooks: u32) -> Result<(), String> 
     let request_body = UpdateCooksRequest { cooks };
     
     let response = client
-        .post(format!("{}/api/user/cooks", get_base_url()))
+        .post(format!("{}/api/user/cooks", server_url()))
         .header("Authorization", format!("Bearer {}", token))
         .json(&request_body)
         .send()
