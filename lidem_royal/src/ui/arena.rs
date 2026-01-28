@@ -576,7 +576,7 @@ fn handle_button_clicks(
 /* ===================== Quit Popup ===================== */
 
 fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     commands
         .spawn((
             Node {
