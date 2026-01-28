@@ -435,7 +435,7 @@ fn setup_settings_ui(
     asset_server: Res<AssetServer>,
     audio_settings_channel: Res<AudioSettingsChannel>,
 ) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     println!("[SETTINGS] LoggedUser.avatar_path actuel: '{}'", logged_user.avatar_path);
     settings_state.username_input = logged_user.username.clone();
     settings_state.avatar_path_input = logged_user.avatar_path.clone();
@@ -1574,7 +1574,7 @@ fn handle_avatar_preset_list_result(
     container_query: Query<(Entity, Option<&Children>), With<PresetListContainer>>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     for event in events.read() {
         if let Some(ref message) = event.error {
             if let Ok((mut text, mut color)) = status_query.get_single_mut() {
