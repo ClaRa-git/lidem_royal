@@ -53,13 +53,13 @@ if [ -f "docker/fixtures.sql" ]; then
   echo "📦 [START] Vérification des fixtures..."
   
   # Vérifier si des cartes existent déjà dans la base de données
-  CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
+  CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
   
   if [ "$CARD_COUNT" -gt 0 ]; then
     echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes trouvées), skip du chargement"
   else
     echo "📦 [START] Chargement des fixtures (aucune carte trouvée)..."
-    docker exec -i lidem_mariadb mariadb -uroot -plidem_root_password lidem_game < docker/fixtures.sql
+    docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql
     if [ $? -eq 0 ]; then
       echo "✅ [START] Fixtures chargées avec succès"
     else
