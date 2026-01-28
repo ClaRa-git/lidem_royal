@@ -1,12 +1,15 @@
 use super::AppState;
 use bevy::prelude::*;
+use bevy::tasks::AsyncComputeTaskPool;
+use crate::ui::timer::CombatManager;
+
+/* ===================== Components ===================== */
 
 use crate::components::{
     deck_battle::{setup_deck_ui, setup_elixir_bar},
     elixir::elixir_regen_system,
-    game::play_card_system,
+    card::DeckCard,
 };
-
 
 // Constantes de la grille
 pub const GRID_COLS: usize = 44;        // Nombre de colonnes
@@ -159,104 +162,752 @@ impl ArenaGrid {
 }
 
 #[derive(Component)]
-struct ArenaScreen;
+pub struct ArenaScreen;
 
 #[derive(Component)]
 struct GridLine;
+
+#[derive(Component)]
+struct PauseButton;
+
+#[derive(Component)]
+struct QuitButton;
+
+#[derive(Component)]
+struct PauseIcon;
+
+#[derive(Component)]
+struct QuitPopup;
+
+#[derive(Component)]
+struct ConfirmQuitButton;
+
+#[derive(Component)]
+struct CancelQuitButton;
+
+// Card drag & drop components
+#[derive(Component)]
+struct CardDragPreview;
+
+#[derive(Resource, Default)]
+struct DragState {
+    dragging: bool,
+    card_id: usize,
+    preview_entity: Option<Entity>,
+}
+
+// Troop components
+#[derive(Component)]
+struct Troop {
+    id: usize,
+    health: f32,
+}
+
+#[derive(Component)]
+struct TroopMovement {
+    direction: Vec2,
+}
+
+#[derive(Component)]
+struct TroopAnimation {
+    timer: Timer,
+    current_frame: usize,
+    frames: Vec<Handle<Image>>,
+}
+
+// Card data structure
+struct CardData {
+    id: usize,
+    name: String,
+    cost: f32,
+    troop_id: String,
+}
+
+impl CardData {
+    fn get_test_cards() -> Vec<Self> {
+        vec![
+            CardData {
+                id: 0,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 1,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+            CardData {
+                id: 2,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 3,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+        ]
+    }
+}
+
+// Event for card play
+#[derive(Event)]
+struct PlayCardEvent {
+    card_id: usize,
+    position: Vec2,
+}
+
+/* ===================== Resources ===================== */
+
+#[derive(Resource, Default)]
+struct GamePaused(bool);
+
+#[derive(Resource, Default)]
+struct QuitConfirmationOpen(bool);
+
+/* ===================== Plugin ===================== */
 
 pub struct ArenaPlugin;
 
 impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Arena), setup_camera)
-            .add_systems(OnEnter(AppState::Arena), setup_arena)
-            .add_systems(OnEnter(AppState::Arena), setup_grid.after(setup_arena))
-            .add_systems(OnExit(AppState::Arena), cleanup_arena)
-            .add_systems(OnEnter(AppState::Arena), (setup_deck_ui, setup_elixir_bar))
-            .add_systems(Update, (elixir_regen_system, play_card_system));
+        app.init_resource::<GamePaused>()
+            .init_resource::<QuitConfirmationOpen>()
+            .init_resource::<DragState>()
+            .add_event::<PlayCardEvent>()
+            .add_systems(OnEnter(AppState::Arena), (
+                setup_camera,
+                setup_arena,
+                setup_deck_ui,
+                setup_elixir_bar,
+            ))
+            .add_systems(
+                Update,
+                (
+                    handle_button_clicks,
+                    handle_quit_popup_buttons,
+                    update_pause_icon,
+                    elixir_regen_system,
+                    handle_card_drag,
+                    spawn_troop_system,
+                    troop_movement_system,
+                    troop_animation_system,
+                ).run_if(in_state(AppState::Arena))
+            )
+            .add_systems(OnExit(AppState::Arena), cleanup_arena);
     }
 }
 
+/* ===================== Camera ===================== */
+
 fn setup_camera(mut commands: Commands) {
-    // Caméra 2D centrée sur l'arène
     commands.spawn((Camera2d, ArenaScreen));
 }
 
-fn setup_arena(mut commands: Commands, asset_server: Res<AssetServer>, windows: Query<&Window>) {
-    let bg_handle = asset_server.load("images/icons/map1.png");
+/* ===================== Arena UI ===================== */
 
-    // Récupérer la taille de la fenêtre
-    let window = windows.single();
-    let window_width = window.width();
-    let window_height = window.height();
+fn setup_arena(
+     mut commands: Commands,
+     asset_server: Res<AssetServer>,
+     windows: Query<&Window>,
+ ) {
+     let window = windows.single();
+     let window_width = window.width();
+     let window_height = window.height();
+ 
+     // Construire la grille localement, l'utiliser pour créer l'UI puis l'insérer en ressource.
+     let mut arena_grid = ArenaGrid::new(window_width, window_height);
+     arena_grid.init_obstacles();
+ 
+     // Charger le background de la map
+     let bg_handle = asset_server.load("images/icons/map1.png");
 
-    // Créer la resource ArenaGrid
-    let mut arena_grid = ArenaGrid::new(window_width, window_height);
-    arena_grid.init_obstacles();
+     // Sprite background qui remplit toute la fenêtre
+     commands.spawn((
+         Sprite {
+             image: bg_handle.clone(),
+             custom_size: Some(Vec2::new(window_width, window_height)),
+             color: Color::WHITE,
+             ..Default::default()
+         },
+         Transform::from_xyz(0.0, 0.0, 0.0),
+         ArenaScreen,
+     ));
+
+     // --- Grid & UI (utiliser l'instance locale arena_grid) ---
+     let grid = &arena_grid;
+     let cell_width = grid.cell_width;
+     let cell_height = grid.cell_height;
+     let play_area_width = grid.play_area_width;
+     let play_area_height = grid.play_area_height;
+ 
+     // Position de départ de la grille (coin supérieur gauche de la zone de jeu)
+     let start_x = grid.play_area_x;
+     let start_y = grid.play_area_y;
+ 
+     // Dessiner les lignes verticales (GRID_COLS + 1 lignes)
+     for col in 0..=GRID_COLS {
+         let x = start_x + (col as f32 * cell_width);
+         let center_y = start_y - play_area_height / 2.0;
+         commands.spawn((
+             Sprite {
+                 color: GRID_COLOR,
+                 custom_size: Some(Vec2::new(GRID_LINE_WIDTH, play_area_height)),
+                 ..Default::default()
+             },
+             Transform::from_xyz(x, center_y, 2.0),
+             ArenaScreen,
+             GridLine,
+         ));
+     }
+ 
+     // Dessiner les lignes horizontales (GRID_ROWS + 1 lignes)
+     for row in 0..=GRID_ROWS {
+         let y = start_y - (row as f32 * cell_height);
+         let center_x = start_x + play_area_width / 2.0;
+         commands.spawn((
+             Sprite {
+                 color: GRID_COLOR,
+                 custom_size: Some(Vec2::new(play_area_width, GRID_LINE_WIDTH)),
+                 ..Default::default()
+             },
+             Transform::from_xyz(center_x, y, 2.0),
+             ArenaScreen,
+             GridLine,
+         ));
+     }
+ 
+     let pause_icon = asset_server.load("ui/icon_pause.png");
+     let quit_icon = asset_server.load("ui/icon_quit.png");
+
+     let icon_size = Val::Px(36.0);
+
+     commands
+         .spawn((
+             Node {
+                 width: Val::Px(window.width()),
+                 height: Val::Px(window.height()),
+                 position_type: PositionType::Absolute,
+                 ..default()
+             },
+             ArenaScreen,
+         ))
+         .with_children(|parent| {
+             /* ---------- Top-right buttons ---------- */
+             parent
+                 .spawn((
+                     Node {
+                         position_type: PositionType::Absolute,
+                         top: Val::Px(20.0),
+                         right: Val::Px(20.0),
+                         width: Val::Px(140.0),
+                         height: Val::Px(64.0),
+                         flex_direction: FlexDirection::Row,
+                         justify_content: JustifyContent::SpaceBetween,
+                         align_items: AlignItems::Center,
+                         ..default()
+                     },
+                     ArenaScreen,
+                 ))
+                 .with_children(|btn_parent| {
+                     spawn_pause_button(btn_parent, pause_icon, icon_size);
+                     spawn_icon_button(btn_parent, quit_icon, icon_size, QuitButton);
+                 });
+         });
+ 
+    // Insérer la resource après avoir construit l'UI (on a utilisé arena_grid par référence ci-dessus)
     commands.insert_resource(arena_grid);
+ }
+ 
+/* ===================== Buttons ===================== */
 
-    // Sprite background qui remplit toute la fenêtre
-    commands.spawn((
-        Sprite {
-            image: bg_handle,
-            custom_size: Some(Vec2::new(window_width, window_height)),
-            color: Color::WHITE,
-            ..Default::default()
-        },
-        Transform::from_xyz(0.0, 0.0, 0.0),
-        ArenaScreen,
-    ));
+fn spawn_pause_button(
+    parent: &mut ChildBuilder,
+    icon: Handle<Image>,
+    icon_size: Val,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(56.0),
+                height: Val::Px(56.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            Button,
+            PauseButton,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Node {
+                    width: icon_size,
+                    height: icon_size,
+                    ..default()
+                },
+                ImageNode::new(icon),
+                PauseIcon,
+            ));
+        });
 }
 
-/// Configure et dessine la grille sur l'arène
-fn setup_grid(mut commands: Commands, grid: Res<ArenaGrid>) {
-    let cell_width = grid.cell_width;
-    let cell_height = grid.cell_height;
-    let play_area_width = grid.play_area_width;
-    let play_area_height = grid.play_area_height;
-
-    // Position de départ de la grille (coin supérieur gauche de la zone de jeu)
-    let start_x = grid.play_area_x;
-    let start_y = grid.play_area_y;
-
-    // Dessiner les lignes verticales (GRID_COLS + 1 lignes)
-    for col in 0..=GRID_COLS {
-        let x = start_x + (col as f32 * cell_width);
-        // Centrer la ligne verticalement dans la zone de jeu
-        let center_y = start_y - play_area_height / 2.0;
-        commands.spawn((
-            Sprite {
-                color: GRID_COLOR,
-                custom_size: Some(Vec2::new(GRID_LINE_WIDTH, play_area_height)),
-                ..Default::default()
+fn spawn_icon_button<C: Component>(
+    parent: &mut ChildBuilder,
+    icon: Handle<Image>,
+    icon_size: Val,
+    component: C,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(56.0),
+                height: Val::Px(56.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
             },
-            Transform::from_xyz(x, center_y, 1.0),
-            ArenaScreen,
-            GridLine,
-        ));
+            BackgroundColor(Color::NONE),
+            Button,
+            component,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Node {
+                    width: icon_size,
+                    height: icon_size,
+                    ..default()
+                },
+                ImageNode::new(icon),
+            ));
+        });
+}
+
+/* ===================== Logic ===================== */
+
+fn handle_button_clicks(
+    query: Query<
+        (&Interaction, Option<&PauseButton>, Option<&QuitButton>),
+        (Changed<Interaction>, With<Button>),
+    >,
+    mut paused: ResMut<GamePaused>,
+    mut quit_popup: ResMut<QuitConfirmationOpen>,
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut timer_manager: ResMut<CombatManager>,
+) {
+    // Préparer le pool et les données immuables une seule fois
+    let pool = AsyncComputeTaskPool::get();
+    let current_game_id = 1;
+    let token = "votre_token".to_string();
+
+    for (interaction, pause_opt, quit_opt) in &query {
+        // Ne traiter que les clics pressés
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+
+        // Pause / Play
+        if pause_opt.is_some() {
+            paused.0 = !paused.0;
+            timer_manager.active = !paused.0;
+            let paused_state = paused.0;
+            let game_id = current_game_id;
+            let token_clone = token.clone();
+
+            // Lancer la requête de pause en tâche asynchrone (fire-and-forget).
+            // On passe &token_clone à la fonction qui attend &str.
+            pool.spawn(async move {
+                let _ = crate::ui::game::pause_button(game_id, &token_clone, paused_state).await;
+            })
+            .detach();
+        }
+
+        // Ouvrir la popup d'abandon
+        if quit_opt.is_some() && !quit_popup.0 {
+            paused.0 = true;
+            timer_manager.active = false;
+            quit_popup.0 = true;
+            // spawn_quit_popup attend &mut Commands et &Res<AssetServer>
+            spawn_quit_popup(&mut commands, &asset_server);
+        }
     }
 
-    // Dessiner les lignes horizontales (GRID_ROWS + 1 lignes)
-    for row in 0..=GRID_ROWS {
-        let y = start_y - (row as f32 * cell_height);
-        // Centrer la ligne horizontalement dans la zone de jeu
-        let center_x = start_x + play_area_width / 2.0;
+    // IMPORTANT: Ne pas supprimer la resource ArenaGrid ici (cela provoquait des accès ultérieurs)
+}
+
+/* ===================== Quit Popup ===================== */
+
+fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                position_type: PositionType::Absolute,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+            QuitPopup,
+            ArenaScreen,
+        ))
+        .with_children(|parent| {
+            parent
+                .spawn((
+                    Node {
+                        width: Val::Px(420.0),
+                        height: Val::Px(180.0),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::all(Val::Px(20.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.15, 0.15, 0.15)),
+                ))
+                .with_children(|popup| {
+                    popup.spawn((
+                        Text::new("Êtes-vous sûr de vouloir quitter votre partie ?"),
+                        TextFont {
+                            font_size: 20.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ));
+
+                    popup
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                justify_content: JustifyContent::SpaceAround,
+                                ..default()
+                            },
+                        ))
+                        .with_children(|buttons| {
+                            spawn_popup_button(
+                                buttons,
+                                "Oui",
+                                ConfirmQuitButton,
+                                asset_server,
+                            );
+                            spawn_popup_button(
+                                buttons,
+                                "Non",
+                                CancelQuitButton,
+                                asset_server,
+                            );
+                        });
+                });
+        });
+}
+
+fn spawn_popup_button<C: Component>(
+    parent: &mut ChildBuilder,
+    label: &str,
+    component: C,
+    _asset_server: &Res<AssetServer>,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(120.0),
+                height: Val::Px(40.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.25, 0.25, 0.25)),
+            Button,
+            component,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: 18.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+}
+
+/* ===================== Popup Logic ===================== */
+
+fn handle_quit_popup_buttons(
+    query: Query<
+        (&Interaction, Option<&ConfirmQuitButton>, Option<&CancelQuitButton>),
+        (Changed<Interaction>, With<Button>),
+    >,
+    mut quit_popup: ResMut<QuitConfirmationOpen>,
+    mut paused: ResMut<GamePaused>,
+    mut timer_manager: ResMut<CombatManager>,
+    mut app_state: ResMut<NextState<AppState>>,
+    popup_query: Query<Entity, With<QuitPopup>>,
+    mut commands: Commands,
+) {
+    let current_game_id = 1;
+    let token = "votre_token";
+    let pool = AsyncComputeTaskPool::get();
+
+    for (interaction, confirm, cancel) in &query {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+
+        // ---------- Confirmation Oui ----------
+        if confirm.is_some() {
+            // Rediriger vers l'accueil
+            app_state.set(AppState::Home);
+            pool.spawn(async move {
+                crate::ui::game::quit_button(current_game_id, token).await;
+            })
+            .detach();
+        }
+
+        // ---------- Annulation ----------
+        if cancel.is_some() {
+            // Reprendre le jeu si on annule
+            paused.0 = false;
+            timer_manager.active = true;
+        }
+
+        // ---------- Fermer popup ----------
+        if confirm.is_some() || cancel.is_some() {
+            quit_popup.0 = false;
+
+            for entity in &popup_query {
+                commands.entity(entity).despawn_recursive();
+            }
+        }
+    }
+}
+
+/* ===================== Pause Icon Update ===================== */
+
+fn update_pause_icon(
+    paused: Res<GamePaused>,
+    mut icons: Query<&mut ImageNode, With<PauseIcon>>,
+    asset_server: Res<AssetServer>,
+) {
+    if !paused.is_changed() {
+        return;
+    }
+
+    let icon = if paused.0 {
+        asset_server.load("ui/icon_play.png")
+    } else {
+        asset_server.load("ui/icon_pause.png")
+    };
+
+    for mut image in &mut icons {
+        image.image = icon.clone();
+    }
+}
+
+/* ===================== Card Drag & Drop ===================== */
+
+fn handle_card_drag(
+    mut commands: Commands,
+    mut drag_state: ResMut<DragState>,
+    card_query: Query<(&Interaction, &DeckCard), With<DeckCard>>,
+    windows: Query<&Window>,
+    camera_query: Query<(&Camera, &GlobalTransform)>,
+    asset_server: Res<AssetServer>,
+    grid: Res<ArenaGrid>,
+    mut event_writer: EventWriter<PlayCardEvent>,
+    preview_query: Query<Entity, With<CardDragPreview>>,
+    mut preview_transform_query: Query<&mut Transform, With<CardDragPreview>>,
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    let window = windows.single();
+    let (camera, camera_transform) = camera_query.single();
+
+    // Start dragging when clicking a card
+    if !drag_state.dragging {
+        for (interaction, card) in card_query.iter() {
+            if *interaction == Interaction::Pressed {
+                drag_state.dragging = true;
+                drag_state.card_id = card.id;
+                break;
+            }
+        }
+    }
+
+    // Handle dragging
+    if drag_state.dragging && mouse_button.pressed(MouseButton::Left) {
+        if let Some(cursor_pos) = window.cursor_position() {
+            // Convert screen position to world position
+            let world_pos = camera
+                .viewport_to_world_2d(camera_transform, cursor_pos)
+                .unwrap_or(Vec2::ZERO);
+
+            // Show or update preview
+            if drag_state.preview_entity.is_none() {
+                let cards = CardData::get_test_cards();
+                let card_data = &cards[drag_state.card_id];
+                let troop_id = card_data.troop_id.as_str();
+
+                let preview = commands
+                    .spawn((
+                        Sprite {
+                            image: asset_server.load(format!("troops/{}/walk_front/01.png", troop_id)),
+                            custom_size: Some(Vec2::new(40.0, 40.0)),
+                            color: Color::srgba(1.0, 1.0, 1.0, 0.7),
+                            ..default()
+                        },
+                        Transform::from_xyz(world_pos.x, world_pos.y, 15.0),
+                        CardDragPreview,
+                        ArenaScreen,
+                    ))
+                    .id();
+                drag_state.preview_entity = Some(preview);
+            } else {
+                // Update preview position
+                if let Ok(mut transform) = preview_transform_query.get_single_mut() {
+                    transform.translation = Vec3::new(world_pos.x, world_pos.y, 15.0);
+                }
+            }
+        }
+    }
+
+    // Handle release
+    if drag_state.dragging && mouse_button.just_released(MouseButton::Left) {
+        if let Some(cursor_pos) = window.cursor_position() {
+            let world_pos = camera
+                .viewport_to_world_2d(camera_transform, cursor_pos)
+                .unwrap_or(Vec2::ZERO);
+
+            // Check if in valid zone (upper half = player zone)
+            let is_in_player_zone = if let Some((_, row)) = grid.screen_to_grid(world_pos) {
+                row < grid.cells.len() / 2
+            } else {
+                world_pos.y > 0.0
+            };
+
+            if is_in_player_zone {
+                event_writer.send(PlayCardEvent {
+                    card_id: drag_state.card_id,
+                    position: world_pos,
+                });
+            }
+        }
+
+        // Cleanup preview
+        if drag_state.preview_entity.is_some() {
+            for entity in preview_query.iter() {
+                commands.entity(entity).despawn_recursive();
+            }
+        }
+
+        drag_state.dragging = false;
+        drag_state.preview_entity = None;
+    }
+}
+
+/* ===================== Troop Systems ===================== */
+
+fn spawn_troop_system(
+    mut commands: Commands,
+    mut event_reader: EventReader<PlayCardEvent>,
+    asset_server: Res<AssetServer>,
+) {
+    let cards = CardData::get_test_cards();
+
+    for event in event_reader.read() {
+        let card_data = &cards[event.card_id];
+        let troop_id = card_data.troop_id.as_str();
+
+        let total_frames = match troop_id {
+            "soldier" => 32,
+            "dog" => 18,
+            _ => 18,
+        };
+
+        // Preload all animation frames
+        let mut frames = Vec::new();
+        for frame_num in 1..=total_frames {
+            let frame_path = format!("troops/{}/walk_front/{:02}.png", troop_id, frame_num);
+            frames.push(asset_server.load(frame_path));
+        }
+
+        let first_frame = frames[0].clone();
+
         commands.spawn((
             Sprite {
-                color: GRID_COLOR,
-                custom_size: Some(Vec2::new(play_area_width, GRID_LINE_WIDTH)),
-                ..Default::default()
+                image: first_frame,
+                custom_size: Some(Vec2::new(40.0, 40.0)),
+                ..default()
             },
-            Transform::from_xyz(center_x, y, 1.0),
+            Transform::from_xyz(event.position.x, event.position.y, 10.0),
+            Troop {
+                id: event.card_id,
+                health: 100.0,
+            },
+            TroopMovement {
+                direction: Vec2::new(0.0, -1.0), // Downward toward enemy
+            },
+            TroopAnimation {
+                timer: Timer::from_seconds(0.08, TimerMode::Repeating),
+                current_frame: 0,
+                frames,
+            },
             ArenaScreen,
-            GridLine,
         ));
     }
 }
+
+fn troop_movement_system(
+    time: Res<Time>,
+    mut troop_query: Query<(&TroopMovement, &mut Transform), With<Troop>>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    let speed = 50.0; // pixels per second
+
+    for (movement, mut transform) in troop_query.iter_mut() {
+        transform.translation.x += movement.direction.x * speed * time.delta_secs();
+        transform.translation.y += movement.direction.y * speed * time.delta_secs();
+    }
+}
+
+fn troop_animation_system(
+    time: Res<Time>,
+    mut troop_query: Query<(&mut TroopAnimation, &mut Sprite)>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    for (mut animation, mut sprite) in troop_query.iter_mut() {
+        animation.timer.tick(time.delta());
+
+        if animation.timer.just_finished() {
+            animation.current_frame = (animation.current_frame + 1) % animation.frames.len();
+            sprite.image = animation.frames[animation.current_frame].clone();
+        }
+    }
+}
+
+/* ===================== Cleanup ===================== */
 
 fn cleanup_arena(mut commands: Commands, query: Query<Entity, With<ArenaScreen>>) {
-    for ent in &query {
-        commands.entity(ent).despawn_recursive();
+    for entity in &query {
+        commands.entity(entity).despawn_recursive();
     }
-    commands.remove_resource::<ArenaGrid>();
 }
