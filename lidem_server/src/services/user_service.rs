@@ -26,6 +26,9 @@ pub struct UserProfile {
     pub cooks: i32,
 }
 
+/// Default avatar for new users
+const DEFAULT_AVATAR_URL: &str = "/download_avatar/soldat.png";
+
 /// Create a new user
 pub async fn create_user(
     pool: &DbPool,
@@ -33,10 +36,11 @@ pub async fn create_user(
     password_hash: &str,
 ) -> Result<i64, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO users (username, password_hash) VALUES (?, ?)"
+        "INSERT INTO users (username, password_hash, icon_url) VALUES (?, ?, ?)"
     )
     .bind(username)
     .bind(password_hash)
+    .bind(DEFAULT_AVATAR_URL)
     .execute(pool.as_ref())
     .await?;
 
@@ -168,6 +172,21 @@ pub async fn update_password(
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
         .bind(password_hash)
+        .bind(user_id)
+        .execute(pool.as_ref())
+        .await?;
+
+    Ok(result.rows_affected() > 0)
+}
+
+/// Update user username
+pub async fn update_username(
+    pool: &DbPool,
+    user_id: i64,
+    new_username: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET username = ? WHERE id = ?")
+        .bind(new_username)
         .bind(user_id)
         .execute(pool.as_ref())
         .await?;

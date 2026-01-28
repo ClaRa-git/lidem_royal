@@ -391,3 +391,15 @@ pub fn setup_elixir_bar(mut commands: Commands) {
             ));
         });
 }
+
+// Bind overlay entities to their parent `DeckCard` so systems can show/hide cooldown UI
+pub fn bind_overlays_to_cards(
+    mut cards: Query<&mut DeckCard>,
+    overlays: Query<(Entity, &Parent), With<CooldownOverlay>>,
+) {
+    for (ov_ent, parent) in overlays.iter() {
+        if let Ok(mut card) = cards.get_mut(parent.get()) {
+            card.cooldown_ui = Some(ov_ent);
+        }
+    }
+}

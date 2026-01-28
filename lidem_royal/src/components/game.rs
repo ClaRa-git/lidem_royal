@@ -107,6 +107,8 @@ pub fn play_card_system(
 
                             // update the clicked entity's DeckCard and image to show new card
                             card.id = new_card.id;
+                            // start a time-based cooldown for the played slot (visualized by overlay)
+                            card.start_cooldown(5.0);
                             if let Some(mut image) = image_opt {
                                 image.image = asset_server.load(format!("cards/{}.png", new_card.troop_id));
                             }

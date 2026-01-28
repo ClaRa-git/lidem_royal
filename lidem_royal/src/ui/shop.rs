@@ -108,7 +108,7 @@ impl CardFilter {
 }
 
 fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_state: Res<ShopState>) {
-    let font = asset_server.load("fonts/Roboto-Regular.ttf");
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     let background_image = asset_server.load("ui/boutique_page/boutique_background.png");
 
     commands.spawn((Camera2d, ShopScreen));
@@ -143,12 +143,26 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ..default()
             })
             .with_children(|parent| {
-                // Espace Header
-                parent.spawn(Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(120.0),
-                    flex_shrink: 0.0,
-                    ..default()
+                // Titre "BOUTIQUE" - Image centrée
+                parent.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(120.0),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
+                .with_children(|header| {
+                    header.spawn((
+                        ImageNode::new(asset_server.load("ui/boutique_page/boutique_icon.png")),
+                        Node {
+                            width: Val::Px(300.0),
+                            aspect_ratio: Some(3.75), // Ratio largeur/hauteur approximatif (ajustez selon votre image)
+                            ..default()
+                        },
+                    ));
                 });
 
                 // Filtres

@@ -1,7 +1,7 @@
 use bevy::prelude::*;
-use bevy::time::{Timer, TimerMode};
+use bevy::time::Timer;
 
-#[derive(Component)]
+#[derive(Component, Debug)]
 pub struct DeckCard {
     pub id: usize,
     pub cooldown: Option<Timer>,
