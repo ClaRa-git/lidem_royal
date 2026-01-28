@@ -52,11 +52,15 @@ docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | ta
 if [ -f "docker/fixtures.sql" ]; then
   echo "📦 [START] Vérification des fixtures..."
   
+  # Toujours exécuter les migrations/créations de tables (CREATE TABLE IF NOT EXISTS)
+  echo "📦 [START] Application des migrations de tables..."
+  docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql 2>/dev/null || true
+  
   # Vérifier si des cartes existent déjà dans la base de données
   CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
   
   if [ "$CARD_COUNT" -gt 0 ]; then
-    echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes trouvées), skip du chargement"
+    echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes trouvées)"
   else
     echo "📦 [START] Chargement des fixtures (aucune carte trouvée)..."
     docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql

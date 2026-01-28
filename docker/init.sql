@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
-    icon_url VARCHAR(500),
+    icon_url VARCHAR(500) DEFAULT '/download_avatar/soldat.png',
     trophies INT DEFAULT 0,
     best_trophies INT DEFAULT 0,
     level INT DEFAULT 1,
@@ -144,3 +144,12 @@ CREATE TABLE IF NOT EXISTS games (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- INSERT INTO cards (label, max_level, `range`, damage, health, level, movement_speed, attack_speed, elixir_cost, life_time, radius, `type`, rarity, icon_path) VALUES ('Soldat', 14, 6.0, 218, 720, 1, 1.0, 1.0, 4, NULL, NULL, 'Troop', 'Rare', 'characters/SOLDAT');
+
+-- Table des paramètres utilisateur (audio, etc.)
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id BIGINT PRIMARY KEY,
+    music_volume FLOAT DEFAULT 0.5,
+    sfx_volume FLOAT DEFAULT 0.5,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

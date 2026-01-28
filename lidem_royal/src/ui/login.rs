@@ -2,6 +2,7 @@ use super::{AppState, LoggedUser};
 use crate::client::asset_cache::UiAssetCache;
 use crate::client::{network, session};
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
+use bevy::ui::FocusPolicy;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::OnceLock;
 
@@ -78,6 +79,12 @@ impl Plugin for LoginPlugin {
                     handle_auth_result,
                     clear_status_message,
                     handle_enter_key,
+                    handle_register_popup_open,
+                    handle_register_popup_close,
+                    handle_register_popup_confirm,
+                    handle_register_input_click,
+                    handle_register_text_input,
+                    update_register_input_visual_state,
                 )
                     .run_if(in_state(AppState::Login)),
             )
@@ -103,6 +110,32 @@ struct LoginButton;
 /// Composant pour le bouton de register
 #[derive(Component)]
 struct RegisterButton;
+
+/// Composant pour la popup d'inscription
+#[derive(Component)]
+struct RegisterPopup;
+
+/// Composant pour le bouton de fermeture de la popup
+#[derive(Component)]
+struct RegisterPopupCloseButton;
+
+/// Composant pour le bouton de confirmation d'inscription
+#[derive(Component)]
+struct RegisterPopupConfirmButton;
+
+/// Composant pour les champs de la popup
+#[derive(Component, PartialEq, Clone, Copy)]
+enum RegisterInputField {
+    Username,
+    Password,
+}
+
+/// Composant pour le texte des champs de la popup
+#[derive(Component)]
+enum RegisterInputText {
+    Username,
+    Password,
+}
 
 /// Composant pour le conteneur du message d'erreur/succès
 #[derive(Component)]
@@ -136,6 +169,11 @@ struct LoginState {
     focused_field: FocusedField,
     is_loading: bool,
     message_timer: Option<f32>, // Timer pour effacer le message (en secondes)
+    // Popup d'inscription
+    register_popup_open: bool,
+    register_username: String,
+    register_password: String,
+    register_focused_field: RegisterFocusedField,
 }
 
 /// Resource pour le channel de résultats auth
@@ -171,6 +209,29 @@ impl FocusedField {
         match self {
             FocusedField::Username => InputField::Username,
             FocusedField::Password => InputField::Password,
+        }
+    }
+}
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum RegisterFocusedField {
+    #[default]
+    Username,
+    Password,
+}
+
+impl RegisterFocusedField {
+    fn from_input_field(field: RegisterInputField) -> Self {
+        match field {
+            RegisterInputField::Username => RegisterFocusedField::Username,
+            RegisterInputField::Password => RegisterFocusedField::Password,
+        }
+    }
+
+    fn to_input_field(self) -> RegisterInputField {
+        match self {
+            RegisterFocusedField::Username => RegisterInputField::Username,
+            RegisterFocusedField::Password => RegisterInputField::Password,
         }
     }
 }
@@ -441,6 +502,273 @@ fn setup_login_ui(mut commands: Commands, asset_cache: Res<UiAssetCache>, asset_
                 StatusMessage,
             ));
         });
+
+    // Popup d'inscription
+    spawn_register_popup(&mut commands, font.clone(), &asset_cache);
+}
+
+/// Crée la popup d'inscription
+fn spawn_register_popup(commands: &mut Commands, font: Handle<Font>, asset_cache: &UiAssetCache) {
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                position_type: PositionType::Absolute,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+            FocusPolicy::Block,
+            ZIndex(20),
+            Visibility::Hidden,
+            RegisterPopup,
+            LoginScreen,
+        ))
+        .with_children(|overlay| {
+            // Conteneur principal de la popup
+            overlay
+                .spawn((
+                    Node {
+                        width: Val::Percent(80.0),
+                        max_width: Val::Px(400.0),
+                        padding: UiRect::all(Val::Px(20.0)),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Stretch,
+                        row_gap: Val::Px(16.0),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_BORDER_OUTER),
+                    BorderRadius::all(Val::Px(RADIUS_PANEL)),
+                ))
+                .with_children(|panel| {
+                    // Bordure intérieure
+                    panel
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                padding: UiRect::all(Val::Px(3.0)),
+                                flex_direction: FlexDirection::Column,
+                                ..default()
+                            },
+                            BackgroundColor(PANEL_BORDER_INNER),
+                            BorderRadius::all(Val::Px(RADIUS_PANEL - 3.0)),
+                        ))
+                        .with_children(|inner| {
+                            // Panel principal
+                            inner
+                                .spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        padding: UiRect::all(Val::Px(20.0)),
+                                        flex_direction: FlexDirection::Column,
+                                        align_items: AlignItems::Stretch,
+                                        row_gap: Val::Px(12.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(PANEL_GLASS_BG),
+                                    BorderRadius::all(Val::Px(RADIUS_PANEL - 6.0)),
+                                ))
+                                .with_children(|content| {
+                                    // Header avec titre et bouton fermer
+                                    content
+                                        .spawn((
+                                            Node {
+                                                width: Val::Percent(100.0),
+                                                justify_content: JustifyContent::SpaceBetween,
+                                                align_items: AlignItems::Center,
+                                                margin: UiRect::bottom(Val::Px(10.0)),
+                                                ..default()
+                                            },
+                                        ))
+                                        .with_children(|header| {
+                                            header.spawn((
+                                                Text::new("Créer un compte"),
+                                                TextFont {
+                                                    font: font.clone(),
+                                                    font_size: 22.0,
+                                                    ..default()
+                                                },
+                                                TextColor(TEXT_GOLD),
+                                            ));
+
+                                            // Bouton fermer
+                                            header
+                                                .spawn((
+                                                    Button,
+                                                    Node {
+                                                        width: Val::Px(32.0),
+                                                        height: Val::Px(32.0),
+                                                        justify_content: JustifyContent::Center,
+                                                        align_items: AlignItems::Center,
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(Color::srgba(1.0, 0.3, 0.3, 0.8)),
+                                                    BorderRadius::all(Val::Px(16.0)),
+                                                    RegisterPopupCloseButton,
+                                                ))
+                                                .with_children(|btn| {
+                                                    btn.spawn((
+                                                        Text::new("✕"),
+                                                        TextFont {
+                                                            font: font.clone(),
+                                                            font_size: 18.0,
+                                                            ..default()
+                                                        },
+                                                        TextColor(Color::WHITE),
+                                                    ));
+                                                });
+                                        });
+
+                                    // Champs de saisie
+                                    create_register_input_field(
+                                        content,
+                                        "NOM D'UTILISATEUR",
+                                        RegisterInputText::Username,
+                                        font.clone(),
+                                        asset_cache.user_icon.clone(),
+                                    );
+                                    create_register_input_field(
+                                        content,
+                                        "MOT DE PASSE",
+                                        RegisterInputText::Password,
+                                        font.clone(),
+                                        asset_cache.pwd_icon.clone(),
+                                    );
+
+                                    // Bouton confirmer
+                                    content
+                                        .spawn((
+                                            Button,
+                                            Node {
+                                                width: Val::Percent(100.0),
+                                                height: Val::Px(50.0),
+                                                margin: UiRect::top(Val::Px(10.0)),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgb(0.2, 0.7, 0.3)),
+                                            BorderRadius::all(Val::Px(RADIUS_INPUT)),
+                                            RegisterPopupConfirmButton,
+                                        ))
+                                        .with_children(|btn| {
+                                            btn.spawn((
+                                                Text::new("S'inscrire"),
+                                                TextFont {
+                                                    font: font.clone(),
+                                                    font_size: 18.0,
+                                                    ..default()
+                                                },
+                                                TextColor(Color::WHITE),
+                                            ));
+                                        });
+                                });
+                        });
+                });
+        });
+}
+
+/// Crée un champ de saisie pour la popup d'inscription
+fn create_register_input_field(
+    parent: &mut ChildBuilder,
+    label: &str,
+    input_type: RegisterInputText,
+    font: Handle<Font>,
+    icon: Handle<Image>,
+) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(6.0),
+            ..default()
+        })
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new(label.to_string()),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 14.0,
+                    ..default()
+                },
+                TextColor(TEXT_GOLD),
+            ));
+
+            let marker = match input_type {
+                RegisterInputText::Username => RegisterInputField::Username,
+                RegisterInputText::Password => RegisterInputField::Password,
+            };
+
+            // Shadow/border layer
+            parent
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::all(Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)),
+                    BorderRadius::all(Val::Px(RADIUS_INPUT)),
+                ))
+                .with_children(|parent| {
+                    parent
+                        .spawn((
+                            Button,
+                            Node {
+                                width: Val::Percent(100.0),
+                                height: Val::Px(44.0),
+                                padding: UiRect::all(Val::Px(3.0)),
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BackgroundColor(INPUT_BORDER),
+                            BorderRadius::all(Val::Px(RADIUS_INPUT - 2.0)),
+                            marker,
+                            Interaction::default(),
+                        ))
+                        .with_children(|parent| {
+                            parent
+                                .spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        height: Val::Percent(100.0),
+                                        padding: UiRect::horizontal(Val::Px(12.0)),
+                                        align_items: AlignItems::Center,
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(10.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(INPUT_BG),
+                                    BorderRadius::all(Val::Px(RADIUS_INPUT - 5.0)),
+                                ))
+                                .with_children(|parent| {
+                                    parent.spawn((
+                                        Node {
+                                            width: Val::Px(20.0),
+                                            height: Val::Px(20.0),
+                                            ..default()
+                                        },
+                                        ImageNode::new(icon),
+                                    ));
+
+                                    parent.spawn((
+                                        Text::new(match input_type {
+                                            RegisterInputText::Username => PH_USER,
+                                            RegisterInputText::Password => PH_PASS,
+                                        }),
+                                        TextFont {
+                                            font,
+                                            font_size: 16.0,
+                                            ..default()
+                                        },
+                                        TextColor(TEXT_PLACEHOLDER),
+                                        input_type,
+                                    ));
+                                });
+                        });
+                });
+        });
 }
 
 fn spawn_register_button(
@@ -617,6 +945,11 @@ fn handle_input_click(
     mut interaction_query: Query<(&Interaction, &InputField), Changed<Interaction>>,
     mut login_state: ResMut<LoginState>,
 ) {
+    // Ne pas traiter si la popup d'inscription est ouverte
+    if login_state.register_popup_open {
+        return;
+    }
+    
     for (interaction, field) in &mut interaction_query {
         if *interaction == Interaction::Pressed {
             login_state.focused_field = FocusedField::from_input_field(*field);
@@ -706,8 +1039,13 @@ fn handle_enter_key(
     mut login_state: ResMut<LoginState>,
     auth_channel: Res<AuthChannel>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
-    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), (With<StatusMessageContainer>, Without<RegisterPopup>)>,
 ) {
+    // Ne pas traiter si la popup d'inscription est ouverte
+    if login_state.register_popup_open {
+        return;
+    }
+
     if !keyboard.just_pressed(KeyCode::Enter) && !keyboard.just_pressed(KeyCode::NumpadEnter) {
         return;
     }
@@ -803,6 +1141,10 @@ fn handle_text_input(
     mut last_input_time: Local<f32>,
     mut repeat_delay: Local<f32>,
 ) {
+    // Ne pas traiter si la popup d'inscription est ouverte
+    if login_state.register_popup_open {
+        return;
+    }
     const INITIAL_DELAY: f32 = 0.5;
     const REPEAT_RATE: f32 = 0.05;
 
@@ -932,8 +1274,13 @@ fn handle_login_button(
     mut login_state: ResMut<LoginState>,
     auth_channel: Res<AuthChannel>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
-    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), (With<StatusMessageContainer>, Without<RegisterPopup>)>,
 ) {
+    // Ne pas traiter si la popup d'inscription est ouverte
+    if login_state.register_popup_open {
+        return;
+    }
+    
     // Couleurs de fond pour les messages (plus opaques)
     const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
     const INFO_BG: Color = Color::srgba(0.1, 0.2, 0.5, 0.95);
@@ -1023,11 +1370,221 @@ fn handle_login_button(
 fn handle_register_button(
     mut interaction_query: RegisterButtonQuery,
     mut login_state: ResMut<LoginState>,
+    mut popup_query: Query<&mut Visibility, With<RegisterPopup>>,
+) {
+    for interaction in &mut interaction_query {
+        if *interaction == Interaction::Pressed {
+            // Ouvrir la popup d'inscription
+            login_state.register_popup_open = true;
+            login_state.register_username.clear();
+            login_state.register_password.clear();
+            login_state.register_focused_field = RegisterFocusedField::Username;
+            
+            for mut visibility in &mut popup_query {
+                *visibility = Visibility::Visible;
+            }
+        }
+    }
+}
+
+/// Ouvre la popup d'inscription
+fn handle_register_popup_open(
+    login_state: ResMut<LoginState>,
+    mut popup_query: Query<&mut Visibility, With<RegisterPopup>>,
+) {
+    if login_state.register_popup_open {
+        for mut visibility in &mut popup_query {
+            if *visibility == Visibility::Hidden {
+                *visibility = Visibility::Visible;
+            }
+        }
+    }
+}
+
+/// Ferme la popup d'inscription
+fn handle_register_popup_close(
+    mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<RegisterPopupCloseButton>)>,
+    mut login_state: ResMut<LoginState>,
+    mut popup_query: Query<&mut Visibility, With<RegisterPopup>>,
+) {
+    for interaction in &mut interaction_query {
+        if *interaction == Interaction::Pressed {
+            login_state.register_popup_open = false;
+            for mut visibility in &mut popup_query {
+                *visibility = Visibility::Hidden;
+            }
+        }
+    }
+}
+
+/// Gère le clic sur un champ de la popup d'inscription
+fn handle_register_input_click(
+    mut interaction_query: Query<(&Interaction, &RegisterInputField), Changed<Interaction>>,
+    mut login_state: ResMut<LoginState>,
+) {
+    for (interaction, field) in &mut interaction_query {
+        if *interaction == Interaction::Pressed {
+            login_state.register_focused_field = RegisterFocusedField::from_input_field(*field);
+        }
+    }
+}
+
+/// Met à jour l'état visuel des champs de la popup
+fn update_register_input_visual_state(
+    mut input_query: Query<(&RegisterInputField, &mut BackgroundColor)>,
+    login_state: Res<LoginState>,
+) {
+    if !login_state.register_popup_open {
+        return;
+    }
+    
+    for (field, mut bg) in &mut input_query {
+        let focused = *field == login_state.register_focused_field.to_input_field();
+        if focused {
+            *bg = BackgroundColor(INPUT_BORDER_FOCUS);
+        } else {
+            *bg = BackgroundColor(INPUT_BORDER);
+        }
+    }
+}
+
+/// Gère la saisie de texte dans la popup d'inscription
+fn handle_register_text_input(
+    mut key_events: EventReader<KeyboardInput>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut login_state: ResMut<LoginState>,
+    mut text_query: Query<(&mut Text, &mut TextColor, &RegisterInputText)>,
+    mut last_input_time: Local<f32>,
+    mut repeat_delay: Local<f32>,
+) {
+    if !login_state.register_popup_open {
+        return;
+    }
+
+    const INITIAL_DELAY: f32 = 0.5;
+    const REPEAT_RATE: f32 = 0.05;
+
+    if keyboard.just_pressed(KeyCode::Tab) {
+        login_state.register_focused_field = match login_state.register_focused_field {
+            RegisterFocusedField::Username => RegisterFocusedField::Password,
+            RegisterFocusedField::Password => RegisterFocusedField::Username,
+        };
+    }
+
+    if keyboard.pressed(KeyCode::Backspace) {
+        let current_time = time.elapsed_secs();
+
+        if keyboard.just_pressed(KeyCode::Backspace) {
+            *last_input_time = current_time;
+            *repeat_delay = INITIAL_DELAY;
+            match login_state.register_focused_field {
+                RegisterFocusedField::Username => {
+                    login_state.register_username.pop();
+                }
+                RegisterFocusedField::Password => {
+                    login_state.register_password.pop();
+                }
+            }
+        } else if current_time - *last_input_time > *repeat_delay {
+            *last_input_time = current_time;
+            *repeat_delay = REPEAT_RATE;
+            match login_state.register_focused_field {
+                RegisterFocusedField::Username => {
+                    login_state.register_username.pop();
+                }
+                RegisterFocusedField::Password => {
+                    login_state.register_password.pop();
+                }
+            }
+        }
+    }
+
+    for event in key_events.read() {
+        use bevy::input::{keyboard::Key, ButtonState};
+        if event.state != ButtonState::Pressed {
+            continue;
+        }
+        if let Key::Character(ref s) = event.logical_key {
+            for c in s.chars() {
+                if c.is_control() {
+                    continue;
+                }
+                match login_state.register_focused_field {
+                    RegisterFocusedField::Username => {
+                        if login_state.register_username.chars().count() < 20 {
+                            login_state.register_username.push(c);
+                        }
+                    }
+                    RegisterFocusedField::Password => {
+                        if login_state.register_password.chars().count() < 30 {
+                            login_state.register_password.push(c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Curseur clignotant
+    let show_cursor = (time.elapsed_secs() * 2.0) as i32 % 2 == 0;
+    let cursor = if show_cursor { "|" } else { " " };
+
+    for (mut text, mut color, input_type) in &mut text_query {
+        match input_type {
+            RegisterInputText::Username => {
+                let is_focused = login_state.register_focused_field == RegisterFocusedField::Username;
+                if login_state.register_username.is_empty() {
+                    if is_focused {
+                        **text = format!("{}", cursor);
+                        *color = TextColor(TEXT_WHITE);
+                    } else {
+                        **text = PH_USER.to_string();
+                        *color = TextColor(TEXT_PLACEHOLDER);
+                    }
+                } else {
+                    if is_focused {
+                        **text = format!("{}{}", login_state.register_username, cursor);
+                    } else {
+                        **text = login_state.register_username.clone();
+                    }
+                    *color = TextColor(TEXT_WHITE);
+                }
+            }
+            RegisterInputText::Password => {
+                let is_focused = login_state.register_focused_field == RegisterFocusedField::Password;
+                if login_state.register_password.is_empty() {
+                    if is_focused {
+                        **text = format!("{}", cursor);
+                        *color = TextColor(TEXT_WHITE);
+                    } else {
+                        **text = PH_PASS.to_string();
+                        *color = TextColor(TEXT_PLACEHOLDER);
+                    }
+                } else {
+                    let char_count = login_state.register_password.chars().count();
+                    let masked = "*".repeat(char_count);
+                    if is_focused {
+                        **text = format!("{}{}", masked, cursor);
+                    } else {
+                        **text = masked;
+                    }
+                    *color = TextColor(TEXT_WHITE);
+                }
+            }
+        }
+    }
+}
+
+/// Confirme l'inscription depuis la popup
+fn handle_register_popup_confirm(
+    mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<RegisterPopupConfirmButton>)>,
+    mut login_state: ResMut<LoginState>,
     auth_channel: Res<AuthChannel>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
-    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), (With<StatusMessageContainer>, Without<RegisterPopup>)>,
+    mut popup_query: Query<&mut Visibility, With<RegisterPopup>>,
 ) {
-    // Couleurs de fond pour les messages (plus opaques)
     const ERROR_BG: Color = Color::srgba(0.6, 0.1, 0.1, 0.95);
     const INFO_BG: Color = Color::srgba(0.1, 0.2, 0.5, 0.95);
     const MESSAGE_DURATION: f32 = 4.0;
@@ -1038,7 +1595,7 @@ fn handle_register_button(
                 return;
             }
 
-            if login_state.username.is_empty() || login_state.password.is_empty() {
+            if login_state.register_username.is_empty() || login_state.register_password.is_empty() {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Identifiants requis".to_string();
                     *text_color = TextColor(Color::WHITE);
@@ -1050,7 +1607,7 @@ fn handle_register_button(
                 login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
-            if login_state.username.chars().count() < 3 {
+            if login_state.register_username.chars().count() < 3 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Username trop court (min 3 caracteres)".to_string();
                     *text_color = TextColor(Color::WHITE);
@@ -1062,7 +1619,7 @@ fn handle_register_button(
                 login_state.message_timer = Some(MESSAGE_DURATION);
                 return;
             }
-            if login_state.password.chars().count() < 6 {
+            if login_state.register_password.chars().count() < 6 {
                 if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                     **text = "Mot de passe trop court (min 6 caracteres)".to_string();
                     *text_color = TextColor(Color::WHITE);
@@ -1078,6 +1635,12 @@ fn handle_register_button(
             login_state.is_loading = true;
             login_state.message_timer = None;
 
+            // Fermer la popup
+            login_state.register_popup_open = false;
+            for mut visibility in &mut popup_query {
+                *visibility = Visibility::Hidden;
+            }
+
             if let Ok((mut text, mut text_color)) = status_query.get_single_mut() {
                 **text = "Creation du compte...".to_string();
                 *text_color = TextColor(Color::WHITE);
@@ -1087,8 +1650,8 @@ fn handle_register_button(
                 *vis = Visibility::Visible;
             }
 
-            let username = login_state.username.clone();
-            let password = login_state.password.clone();
+            let username = login_state.register_username.clone();
+            let password = login_state.register_password.clone();
 
             let sender = auth_channel.sender.clone();
             let rt = get_runtime();
@@ -1126,7 +1689,7 @@ fn poll_auth_results(auth_channel: Res<AuthChannel>, mut ev_auth: EventWriter<Au
 fn handle_auth_result(
     mut events: EventReader<AuthResultEvent>,
     mut status_query: Query<(&mut Text, &mut TextColor), With<StatusMessage>>,
-    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), With<StatusMessageContainer>>,
+    mut container_query: Query<(&mut BackgroundColor, &mut Visibility), (With<StatusMessageContainer>, Without<RegisterPopup>)>,
     mut login_state: ResMut<LoginState>,
     mut logged_user: ResMut<LoggedUser>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -1155,10 +1718,20 @@ fn handle_auth_result(
                     }
                 }
 
-                logged_user.username = login_state.username.clone();
+                // Utiliser le username de la popup si disponible, sinon celui du formulaire principal
+                let username = if !login_state.register_username.is_empty() {
+                    login_state.register_username.clone()
+                } else {
+                    login_state.username.clone()
+                };
+                logged_user.username = username;
                 logged_user.avatar_path = event.icon_url.clone().unwrap_or_default();
+                
+                // Nettoyer tous les champs
                 login_state.username.clear();
                 login_state.password.clear();
+                login_state.register_username.clear();
+                login_state.register_password.clear();
 
                 next_state.set(AppState::Home);
             } else {
