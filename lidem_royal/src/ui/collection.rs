@@ -1,6 +1,5 @@
 use super::AppState;
-use crate::client::game_data::GameData;
-use crate::client::network::fetch_user_card_ids;
+use crate::client::network::{fetch_user_card_ids, fetch_all_cards, Card};
 use crate::client::session;
 use crate::components::card::CardComponent;
 use crate::constants::BACKGROUND_DIRECTORY;
@@ -53,6 +52,7 @@ impl Default for UserCardsChannel {
 struct UserCardsResult {
     success: bool,
     owned_card_ids: Vec<i64>,
+    all_cards: Vec<Card>,
 }
 
 #[derive(Resource, Default)]
@@ -60,6 +60,7 @@ struct CollectionState {
     is_loading: bool,
     cards_loaded: bool,
     owned_card_ids: HashSet<i64>,
+    all_cards: Vec<Card>,
     needs_refresh: bool,
 }
 
@@ -98,44 +99,51 @@ fn load_user_cards(
     state.needs_refresh = false;
     
     let sender = channel.sender.clone();
+    let token = session::load_token();
     
-    // Check if we have a token
-    if let Some(token) = session::load_token() {
-        println!("[COLLECTION] Chargement des cartes utilisateur...");
+    println!("[COLLECTION] Chargement des données...");
+    
+    let rt = get_runtime();
+    rt.spawn(async move {
+        // Charger toutes les cartes d'abord
+        let all_cards = match fetch_all_cards().await {
+            Ok(cards) => {
+                println!("[COLLECTION] {} cartes chargées", cards.len());
+                cards
+            }
+            Err(e) => {
+                println!("[COLLECTION] Erreur chargement cartes: {}", e);
+                vec![]
+            }
+        };
         
-        let rt = get_runtime();
-        rt.spawn(async move {
+        // Puis charger les cartes de l'utilisateur si connecté
+        let owned_card_ids = if let Some(token) = token {
             match fetch_user_card_ids(&token).await {
                 Ok(response) if response.success => {
-                    println!("[COLLECTION] {} cartes récupérées", response.owned_card_ids.len());
-                    let _ = sender.send(UserCardsResult {
-                        success: true,
-                        owned_card_ids: response.owned_card_ids,
-                    });
+                    println!("[COLLECTION] {} cartes possédées", response.owned_card_ids.len());
+                    response.owned_card_ids
                 }
                 Ok(response) => {
-                    println!("[COLLECTION] Erreur: {:?}", response.message);
-                    let _ = sender.send(UserCardsResult {
-                        success: false,
-                        owned_card_ids: vec![],
-                    });
+                    println!("[COLLECTION] Erreur user cards: {:?}", response.message);
+                    vec![]
                 }
                 Err(e) => {
-                    println!("[COLLECTION] Erreur réseau: {}", e);
-                    let _ = sender.send(UserCardsResult {
-                        success: false,
-                        owned_card_ids: vec![],
-                    });
+                    println!("[COLLECTION] Erreur réseau user cards: {}", e);
+                    vec![]
                 }
             }
+        } else {
+            println!("[COLLECTION] Pas de token");
+            vec![]
+        };
+        
+        let _ = sender.send(UserCardsResult {
+            success: !all_cards.is_empty(),
+            owned_card_ids,
+            all_cards,
         });
-    } else {
-        println!("[COLLECTION] Pas de token, impossible de charger les cartes");
-        let _ = channel.sender.send(UserCardsResult {
-            success: false,
-            owned_card_ids: vec![],
-        });
-    }
+    });
 }
 
 fn poll_user_cards(
@@ -148,8 +156,10 @@ fn poll_user_cards(
         
         if result.success {
             state.owned_card_ids = result.owned_card_ids.into_iter().collect();
+            state.all_cards = result.all_cards;
         } else {
             state.owned_card_ids.clear();
+            state.all_cards.clear();
         }
         
         state.needs_refresh = true;
@@ -160,8 +170,6 @@ fn setup_collection_ui(
     mut commands: Commands,
     window_query: Query<&Window>,
     asset_server: Res<AssetServer>,
-    game_data: Option<Res<GameData>>,
-    state: Res<CollectionState>,
 ) {
     let window = window_query.single();
     let is_mobile = window.width() < 600.0;
@@ -195,17 +203,6 @@ fn setup_collection_ui(
     
     // Camera
     commands.spawn((Camera2d, CollectionScreen));
-
-    // Get all cards from cache
-    let all_cards = if let Some(ref data) = game_data {
-        if data.is_loaded() {
-            data.cache().get_all_cards().clone()
-        } else {
-            vec![]
-        }
-    } else {
-        vec![]
-    };
 
     // Main container
     commands
@@ -251,7 +248,7 @@ fn setup_collection_ui(
                     ..default()
                 },
                 LoadingIndicator,
-                if state.is_loading { Visibility::Visible } else { Visibility::Hidden },
+                Visibility::Visible, // Visible au démarrage, caché après chargement
             ));
 
             // ==================== OWNED CARDS SECTION ====================
@@ -288,7 +285,7 @@ fn setup_collection_ui(
 
             // ==================== UNOWNED CARDS SECTION ====================
             parent.spawn((
-                Text::new(format!("Cartes Non Acquises ({})", all_cards.len())),
+                Text::new("Cartes Non Acquises (0)"),
                 TextFont {
                     font: asset_server.load("fonts/Roboto-Regular.ttf"),
                     font_size: 28.0,
@@ -324,7 +321,6 @@ fn refresh_collection_display(
     mut commands: Commands,
     mut state: ResMut<CollectionState>,
     asset_server: Res<AssetServer>,
-    game_data: Option<Res<GameData>>,
     owned_section_query: Query<Entity, With<OwnedCardsSection>>,
     unowned_section_query: Query<Entity, With<UnownedCardsSection>>,
     loading_query: Query<Entity, With<LoadingIndicator>>,
@@ -338,7 +334,7 @@ fn refresh_collection_display(
     state.needs_refresh = false;
     
     println!("[COLLECTION] Rafraîchissement de l'affichage...");
-    println!("[COLLECTION] Cartes possédées IDs: {:?}", state.owned_card_ids);
+    println!("[COLLECTION] {} cartes totales, {} possédées", state.all_cards.len(), state.owned_card_ids.len());
 
     // Hide loading indicator
     for entity in loading_query.iter() {
@@ -350,26 +346,11 @@ fn refresh_collection_display(
         commands.entity(entity).despawn_recursive();
     }
 
-    // Get all cards from cache
-    let all_cards = if let Some(ref data) = game_data {
-        if data.is_loaded() {
-            let cards = data.cache().get_all_cards().clone();
-            println!("[COLLECTION] Cache chargé: {} cartes totales", cards.len());
-            cards
-        } else {
-            println!("[COLLECTION] GameData pas encore chargé");
-            vec![]
-        }
-    } else {
-        println!("[COLLECTION] GameData non disponible");
-        vec![]
-    };
-
     // Separate owned and unowned
     let mut owned_cards = vec![];
     let mut unowned_cards = vec![];
     
-    for card in &all_cards {
+    for card in &state.all_cards {
         if state.owned_card_ids.contains(&card.id) {
             owned_cards.push(card.clone());
         } else {

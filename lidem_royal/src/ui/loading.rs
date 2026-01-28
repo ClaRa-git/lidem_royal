@@ -243,7 +243,7 @@ fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 
 fn reset_loading_progress(mut progress: ResMut<LoadingProgress>) {
-    progress.elapsed = 0.0;
+    *progress = LoadingProgress::default();
 }
 
 fn reset_loading_status_timer(mut timer: ResMut<LoadingStatusTimer>) {
@@ -439,8 +439,11 @@ fn poll_game_data_results(
     mut progress: ResMut<LoadingProgress>,
     existing_game_data: Option<Res<GameData>>,
 ) {
-    // Don't insert if already exists
+    // If GameData already exists, mark as loaded and drain the channel
     if existing_game_data.is_some() {
+        progress.game_data_loaded = true;
+        // Drain any pending results to avoid stale data
+        while game_data_channel.receiver.try_recv().is_ok() {}
         return;
     }
     

@@ -6,6 +6,7 @@ mod ui;
 mod components;
 mod constants; // Dossier de constantes utilisables dans tout le projet
 
+use client::game_data::GameData;
 use ui::UiPlugin;
 
 // Constantes pour la clarté
@@ -26,6 +27,7 @@ fn main() {
             }),
             ..default()
         }))
+        .init_resource::<GameData>()
         .add_plugins(UiPlugin)
         .run();
 }
