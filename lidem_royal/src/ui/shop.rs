@@ -394,12 +394,26 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ..default()
             })
             .with_children(|parent| {
-                // Header (juste pour l'espacement)
-                parent.spawn(Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(120.0),
-                    flex_shrink: 0.0,
-                    ..default()
+                // Titre "BOUTIQUE" - Image centrée
+                parent.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(120.0),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
+                .with_children(|header| {
+                    header.spawn((
+                        ImageNode::new(asset_server.load("ui/boutique_page/boutique_icon.png")),
+                        Node {
+                            width: Val::Px(300.0),
+                            aspect_ratio: Some(3.75), // Ratio largeur/hauteur approximatif (ajustez selon votre image)
+                            ..default()
+                        },
+                    ));
                 });
 
                 // Barre de filtres avec cooks à droite
