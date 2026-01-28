@@ -1,4 +1,4 @@
-mod arena;
+pub mod arena;
 mod end_game;
 mod home;
 mod loading;
@@ -19,7 +19,6 @@ use login::LoginPlugin;
 use shop::ShopPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
-
 use components::navbar::NavbarPlugin;
 
 /// États de l'application

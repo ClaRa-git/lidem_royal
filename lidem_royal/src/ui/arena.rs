@@ -5,13 +5,11 @@ use crate::ui::timer::CombatManager;
 
 /* ===================== Components ===================== */
 
-// Imports inutilisés - commentés pour éviter les warnings
-// use crate::components::{
-//     deck_battle::{setup_deck_ui, setup_elixir_bar},
-//     elixir::elixir_regen_system,
-//     game::play_card_system,
-// };
-
+use crate::components::{
+    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    elixir::elixir_regen_system,
+    card::DeckCard,
+};
 
 // Constantes de la grille
 pub const GRID_COLS: usize = 44;        // Nombre de colonnes
@@ -164,7 +162,7 @@ impl ArenaGrid {
 }
 
 #[derive(Component)]
-struct ArenaScreen;
+pub struct ArenaScreen;
 
 #[derive(Component)]
 struct GridLine;
@@ -187,6 +185,82 @@ struct ConfirmQuitButton;
 #[derive(Component)]
 struct CancelQuitButton;
 
+// Card drag & drop components
+#[derive(Component)]
+struct CardDragPreview;
+
+#[derive(Resource, Default)]
+struct DragState {
+    dragging: bool,
+    card_id: usize,
+    preview_entity: Option<Entity>,
+}
+
+// Troop components
+#[derive(Component)]
+struct Troop {
+    id: usize,
+    health: f32,
+}
+
+#[derive(Component)]
+struct TroopMovement {
+    direction: Vec2,
+}
+
+#[derive(Component)]
+struct TroopAnimation {
+    timer: Timer,
+    current_frame: usize,
+    frames: Vec<Handle<Image>>,
+}
+
+// Card data structure
+struct CardData {
+    id: usize,
+    name: String,
+    cost: f32,
+    troop_id: String,
+}
+
+impl CardData {
+    fn get_test_cards() -> Vec<Self> {
+        vec![
+            CardData {
+                id: 0,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 1,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+            CardData {
+                id: 2,
+                name: "Dog".to_string(),
+                cost: 1.0,
+                troop_id: "dog".to_string(),
+            },
+            CardData {
+                id: 3,
+                name: "Soldier".to_string(),
+                cost: 2.0,
+                troop_id: "soldier".to_string(),
+            },
+        ]
+    }
+}
+
+// Event for card play
+#[derive(Event)]
+struct PlayCardEvent {
+    card_id: usize,
+    position: Vec2,
+}
+
 /* ===================== Resources ===================== */
 
 #[derive(Resource, Default)]
@@ -203,13 +277,25 @@ impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GamePaused>()
             .init_resource::<QuitConfirmationOpen>()
-            .add_systems(OnEnter(AppState::Arena), (setup_camera, setup_arena))
+            .init_resource::<DragState>()
+            .add_event::<PlayCardEvent>()
+            .add_systems(OnEnter(AppState::Arena), (
+                setup_camera,
+                setup_arena,
+                setup_deck_ui,
+                setup_elixir_bar,
+            ))
             .add_systems(
                 Update,
                 (
                     handle_button_clicks,
                     handle_quit_popup_buttons,
                     update_pause_icon,
+                    elixir_regen_system,
+                    handle_card_drag,
+                    spawn_troop_system,
+                    troop_movement_system,
+                    troop_animation_system,
                 ).run_if(in_state(AppState::Arena))
             )
             .add_systems(OnExit(AppState::Arena), cleanup_arena);
@@ -237,9 +323,9 @@ fn setup_arena(
      let mut arena_grid = ArenaGrid::new(window_width, window_height);
      arena_grid.init_obstacles();
  
-     // Charger le background avant de le spawn
-     let bg_handle = asset_server.load("ui/arena_bg.png");
- 
+     // Charger le background de la map
+     let bg_handle = asset_server.load("images/icons/map1.png");
+
      // Sprite background qui remplit toute la fenêtre
      commands.spawn((
          Sprite {
@@ -251,7 +337,7 @@ fn setup_arena(
          Transform::from_xyz(0.0, 0.0, 0.0),
          ArenaScreen,
      ));
- 
+
      // --- Grid & UI (utiliser l'instance locale arena_grid) ---
      let grid = &arena_grid;
      let cell_width = grid.cell_width;
@@ -273,7 +359,7 @@ fn setup_arena(
                  custom_size: Some(Vec2::new(GRID_LINE_WIDTH, play_area_height)),
                  ..Default::default()
              },
-             Transform::from_xyz(x, center_y, 1.0),
+             Transform::from_xyz(x, center_y, 2.0),
              ArenaScreen,
              GridLine,
          ));
@@ -289,7 +375,7 @@ fn setup_arena(
                  custom_size: Some(Vec2::new(play_area_width, GRID_LINE_WIDTH)),
                  ..Default::default()
              },
-             Transform::from_xyz(center_x, y, 1.0),
+             Transform::from_xyz(center_x, y, 2.0),
              ArenaScreen,
              GridLine,
          ));
@@ -297,9 +383,9 @@ fn setup_arena(
  
      let pause_icon = asset_server.load("ui/icon_pause.png");
      let quit_icon = asset_server.load("ui/icon_quit.png");
- 
+
      let icon_size = Val::Px(36.0);
- 
+
      commands
          .spawn((
              Node {
@@ -311,16 +397,6 @@ fn setup_arena(
              ArenaScreen,
          ))
          .with_children(|parent| {
-             /* ---------- Background ---------- */
-             parent.spawn((
-                 Node {
-                     width: Val::Percent(100.0),
-                     height: Val::Percent(100.0),
-                     ..default()
-                 },
-                 ImageNode::new(bg_handle),
-             ));
- 
              /* ---------- Top-right buttons ---------- */
              parent
                  .spawn((
@@ -632,6 +708,222 @@ fn update_pause_icon(
 
     for mut image in &mut icons {
         image.image = icon.clone();
+    }
+}
+
+/* ===================== Card Drag & Drop ===================== */
+
+fn handle_card_drag(
+    mut commands: Commands,
+    mut drag_state: ResMut<DragState>,
+    card_query: Query<(&Interaction, &DeckCard), With<DeckCard>>,
+    windows: Query<&Window>,
+    camera_query: Query<(&Camera, &GlobalTransform)>,
+    asset_server: Res<AssetServer>,
+    grid: Res<ArenaGrid>,
+    mut event_writer: EventWriter<PlayCardEvent>,
+    preview_query: Query<Entity, With<CardDragPreview>>,
+    mut preview_transform_query: Query<&mut Transform, With<CardDragPreview>>,
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    let window = windows.single();
+    let (camera, camera_transform) = camera_query.single();
+
+    // Start dragging when clicking a card
+    if !drag_state.dragging {
+        for (interaction, card) in card_query.iter() {
+            if *interaction == Interaction::Pressed {
+                drag_state.dragging = true;
+                drag_state.card_id = card.id;
+                break;
+            }
+        }
+    }
+
+    // Handle dragging
+    if drag_state.dragging && mouse_button.pressed(MouseButton::Left) {
+        if let Some(cursor_pos) = window.cursor_position() {
+            // Convert screen position to world position
+            let world_pos = camera
+                .viewport_to_world_2d(camera_transform, cursor_pos)
+                .unwrap_or(Vec2::ZERO);
+
+            // Show or update preview
+            if drag_state.preview_entity.is_none() {
+                let cards = CardData::get_test_cards();
+                let card_data = &cards[drag_state.card_id];
+                let troop_id = card_data.troop_id.as_str();
+
+                let preview = commands
+                    .spawn((
+                        Sprite {
+                            image: asset_server.load(format!("troops/{}/walk_front/01.png", troop_id)),
+                            custom_size: Some(Vec2::new(40.0, 40.0)),
+                            color: Color::srgba(1.0, 1.0, 1.0, 0.7),
+                            ..default()
+                        },
+                        Transform::from_xyz(world_pos.x, world_pos.y, 15.0),
+                        CardDragPreview,
+                        ArenaScreen,
+                    ))
+                    .id();
+                drag_state.preview_entity = Some(preview);
+            } else {
+                // Update preview position
+                if let Ok(mut transform) = preview_transform_query.get_single_mut() {
+                    transform.translation = Vec3::new(world_pos.x, world_pos.y, 15.0);
+                }
+            }
+        }
+    }
+
+    // Handle release
+    if drag_state.dragging && mouse_button.just_released(MouseButton::Left) {
+        if let Some(cursor_pos) = window.cursor_position() {
+            let world_pos = camera
+                .viewport_to_world_2d(camera_transform, cursor_pos)
+                .unwrap_or(Vec2::ZERO);
+
+            // Check if position is inside the grid AND in player zone (upper half)
+            if let Some((col, row)) = grid.screen_to_grid(world_pos) {
+                // Only allow placement in player zone (upper half of grid)
+                if row < grid.cells.len() / 2 {
+                    // Snap to grid center
+                    let snapped_pos = grid.grid_to_screen(col, row);
+                    event_writer.send(PlayCardEvent {
+                        card_id: drag_state.card_id,
+                        position: snapped_pos,
+                    });
+                }
+            }
+        }
+
+        // Cleanup preview
+        if drag_state.preview_entity.is_some() {
+            for entity in preview_query.iter() {
+                commands.entity(entity).despawn_recursive();
+            }
+        }
+
+        drag_state.dragging = false;
+        drag_state.preview_entity = None;
+    }
+}
+
+/* ===================== Troop Systems ===================== */
+
+fn spawn_troop_system(
+    mut commands: Commands,
+    mut event_reader: EventReader<PlayCardEvent>,
+    asset_server: Res<AssetServer>,
+    mut elixir_query: Query<&mut crate::components::elixir::ElixirBar>,
+) {
+    let cards = CardData::get_test_cards();
+
+    for event in event_reader.read() {
+        let card_data = &cards[event.card_id];
+
+        // Check if player has enough elixir
+        if let Ok(mut elixir) = elixir_query.get_single_mut() {
+            if elixir.current < card_data.cost {
+                // Not enough elixir, skip this card
+                continue;
+            }
+            // Consume elixir
+            elixir.current -= card_data.cost;
+        } else {
+            // No elixir bar found, skip
+            continue;
+        }
+
+        let troop_id = card_data.troop_id.as_str();
+
+        let total_frames = match troop_id {
+            "soldier" => 32,
+            "dog" => 18,
+            _ => 18,
+        };
+
+        // Preload all animation frames
+        let mut frames = Vec::new();
+        for frame_num in 1..=total_frames {
+            let frame_path = format!("troops/{}/walk_front/{:02}.png", troop_id, frame_num);
+            frames.push(asset_server.load(frame_path));
+        }
+
+        let first_frame = frames[0].clone();
+
+        commands.spawn((
+            Sprite {
+                image: first_frame,
+                custom_size: Some(Vec2::new(40.0, 40.0)),
+                ..default()
+            },
+            Transform::from_xyz(event.position.x, event.position.y, 10.0),
+            Troop {
+                id: event.card_id,
+                health: 100.0,
+            },
+            TroopMovement {
+                direction: Vec2::new(0.0, -1.0), // Downward toward enemy
+            },
+            TroopAnimation {
+                timer: Timer::from_seconds(0.08, TimerMode::Repeating),
+                current_frame: 0,
+                frames,
+            },
+            ArenaScreen,
+        ));
+    }
+}
+
+fn troop_movement_system(
+    time: Res<Time>,
+    mut troop_query: Query<(&TroopMovement, &mut Transform), With<Troop>>,
+    paused: Res<GamePaused>,
+    grid: Res<ArenaGrid>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    let speed = 50.0; // pixels per second
+
+    for (movement, mut transform) in troop_query.iter_mut() {
+        // Calculate new position
+        let new_x = transform.translation.x + movement.direction.x * speed * time.delta_secs();
+        let new_y = transform.translation.y + movement.direction.y * speed * time.delta_secs();
+        let new_pos = Vec2::new(new_x, new_y);
+
+        // Only move if the new position is inside the grid
+        if grid.screen_to_grid(new_pos).is_some() {
+            transform.translation.x = new_x;
+            transform.translation.y = new_y;
+        }
+    }
+}
+
+fn troop_animation_system(
+    time: Res<Time>,
+    mut troop_query: Query<(&mut TroopAnimation, &mut Sprite)>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    for (mut animation, mut sprite) in troop_query.iter_mut() {
+        animation.timer.tick(time.delta());
+
+        if animation.timer.just_finished() {
+            animation.current_frame = (animation.current_frame + 1) % animation.frames.len();
+            sprite.image = animation.frames[animation.current_frame].clone();
+        }
     }
 }
 

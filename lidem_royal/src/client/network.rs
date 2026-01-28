@@ -39,6 +39,7 @@ pub struct AuthResponse {
     #[allow(dead_code)]
     pub user_id: Option<i64>,
     pub token: Option<String>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +51,7 @@ struct VerifySessionRequest {
 pub struct VerifySessionResponse {
     pub success: bool,
     pub username: Option<String>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
