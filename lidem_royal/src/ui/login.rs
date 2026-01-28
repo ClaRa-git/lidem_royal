@@ -111,6 +111,7 @@ struct AuthResultEvent {
     success: bool,
     message: String,
     token: Option<String>,
+    icon_url: Option<String>,
 }
 
 /// Composant pour le texte d'un input
@@ -746,11 +747,13 @@ fn handle_login_button(
                         success: response.success,
                         message: response.message,
                         token: response.token,
+                        icon_url: response.icon_url,
                     },
                     Err(e) => AuthResultEvent {
                         success: false,
                         message: e,
                         token: None,
+                        icon_url: None,
                     },
                 };
                 sender.send(result).ok();
@@ -811,11 +814,13 @@ fn handle_register_button(
                         success: response.success,
                         message: response.message,
                         token: response.token,
+                        icon_url: response.icon_url,
                     },
                     Err(e) => AuthResultEvent {
                         success: false,
                         message: e,
                         token: None,
+                        icon_url: None,
                     },
                 };
                 sender.send(result).ok();
@@ -857,6 +862,7 @@ fn handle_auth_result(
                 }
 
                 logged_user.username = login_state.username.clone();
+                logged_user.avatar_path = event.icon_url.clone().unwrap_or_default();
                 login_state.username.clear();
                 login_state.password.clear();
 
