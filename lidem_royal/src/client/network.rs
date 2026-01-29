@@ -84,6 +84,16 @@ pub struct ChangePasswordResponse {
     pub message: String,
 }
 
+#[derive(Deserialize, Debug)]
+pub struct UserCooksResponse {
+    pub cooks: u32,
+}
+
+#[derive(Serialize)]
+pub struct UpdateCooksRequest {
+    pub cooks: u32,
+}
+
 #[derive(Serialize)]
 struct ChangeUsernameRequest {
     token: String,
@@ -526,6 +536,54 @@ pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, 
         .json::<GameActionResponse>()
         .await
         .map_err(|e| format!("Erreur parsing: {}", e))
+}
+
+/// Récupérer le nombre de cooks de l'utilisateur connecté
+pub async fn get_user_cooks(token: String) -> Result<u32, String> {
+    let client = reqwest::Client::new();
+    
+    let response = client
+        .get(format!("{}/api/user/cooks", server_url()))
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if response.status().is_success() {
+        let user_cooks: UserCooksResponse = response
+            .json()
+            .await
+            .map_err(|e| format!("Erreur parsing JSON: {}", e))?;
+        
+        Ok(user_cooks.cooks)
+    } else {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        Err(format!("Erreur {}: {}", status, error_text))
+    }
+}
+
+/// Mettre à jour le nombre de cooks de l'utilisateur connecté
+pub async fn update_user_cooks(token: String, cooks: u32) -> Result<(), String> {
+    let client = reqwest::Client::new();
+    
+    let request_body = UpdateCooksRequest { cooks };
+    
+    let response = client
+        .post(format!("{}/api/user/cooks", server_url()))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        Err(format!("Erreur {}: {}", status, error_text))
+    }
 }
 
 // ============================================================================

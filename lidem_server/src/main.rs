@@ -4,6 +4,7 @@ mod services;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
+    http::HeaderMap,
     response::{IntoResponse, Json},
     routing::{get, post},
     Router,
@@ -167,6 +168,16 @@ struct GameResponse {
     message: String,
 }
 
+#[derive(Serialize)]
+struct CooksResponse {
+    cooks: u32,
+}
+
+#[derive(Deserialize)]
+struct UpdateCooksRequest {
+    cooks: u32,
+}
+
 #[derive(Deserialize)]
 struct PaginationQuery {
     #[serde(default = "default_limit")]
@@ -229,6 +240,8 @@ async fn main() {
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
+        .route("/api/user/cooks", get(get_cooks))
+        .route("/api/user/cooks", post(update_cooks))
         // Game/match routes
         .route("/games/create", post(create_game))
         .route("/games/:id", get(get_game))
@@ -394,6 +407,36 @@ async fn register(
             }),
         ),
     }
+}
+
+async fn extract_user_id(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<i64, StatusCode> {
+    // Récupérer le header Authorization
+    let auth_header = headers
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    // Format attendu : "Bearer <token>"
+    let token = auth_header
+        .strip_prefix("Bearer ")
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    // Vérifier la session
+    let username = services::session_service::verify_session(&state.db, token)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    // Récupérer l'utilisateur
+    let user = services::user_service::get_user_by_username(&state.db, &username)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    Ok(user.id)
 }
 
 /// Route POST /login
@@ -1393,6 +1436,41 @@ async fn get_user_stats(
         ),
     }
 }
+
+async fn get_cooks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<CooksResponse>, StatusCode> {
+    let user_id = extract_user_id(&headers, &state).await?;
+
+    let row: (i32,) = sqlx::query_as("SELECT cooks FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_one(&*state.db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(CooksResponse {
+        cooks: row.0 as u32,
+    }))
+}
+
+async fn update_cooks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateCooksRequest>,
+) -> Result<StatusCode, StatusCode> {
+    let user_id = extract_user_id(&headers, &state).await?;
+
+    sqlx::query("UPDATE users SET cooks = ? WHERE id = ?")
+        .bind(payload.cooks as i32)
+        .bind(user_id)
+        .execute(&*state.db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(StatusCode::OK)
+}
+
 
 /// Route POST /user/audio_settings - Get user audio settings
 async fn get_audio_settings(

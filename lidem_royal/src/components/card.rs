@@ -1,46 +1,40 @@
 use bevy::prelude::*;
+use bevy::time::Timer;
 
-/// Component marker for a card in the deck/battle
-#[derive(Component)]
+#[derive(Component, Debug)]
 pub struct DeckCard {
     pub id: usize,
+    pub cooldown: Option<Timer>,
+    pub cooldown_ui: Option<Entity>, // overlay entity
+    pub blocked_until_elixir: Option<f32>,
 }
 
-/// Component for a card displayed in collections/UI
-/// Contains only the card_id - data is fetched from GameData cache
-#[derive(Component, Clone)]
-pub struct CardComponent {
-    /// The ID of the card in the database
-    pub card_id: i64,
-    /// Whether this card is owned by the user
-    pub is_owned: bool,
-}
-
-impl CardComponent {
-    /// Create a new CardComponent with the given card ID
-    pub fn new(card_id: i64, is_owned: bool) -> Self {
-        Self { card_id, is_owned }
-    }
-
-    /// Create a card component for an owned card
-    pub fn owned(card_id: i64) -> Self {
-        Self::new(card_id, true)
-    }
-
-    /// Create a card component for an unowned card
-    pub fn unowned(card_id: i64) -> Self {
-        Self::new(card_id, false)
+impl Clone for DeckCard {
+    fn clone(&self) -> Self {
+        DeckCard {
+            id: self.id,
+            cooldown: None,
+            cooldown_ui: None,
+            blocked_until_elixir: None,
+        }
     }
 }
 
-/// Marker component for the card name text
-#[derive(Component)]
-pub struct CardNameText;
+impl DeckCard {
+    pub fn new(id: usize) -> Self {
+        DeckCard {
+            id,
+            cooldown: None,
+            cooldown_ui: None,
+            blocked_until_elixir: None,
+        }
+    }
 
-/// Marker component for the card cost text
-#[derive(Component)]
-pub struct CardCostText;
+    pub fn start_cooldown(&mut self, seconds: f32) {
+        self.cooldown = Some(Timer::from_seconds(seconds, TimerMode::Once));
+    }
 
-/// Marker component for the card image
-#[derive(Component)]
-pub struct CardImage;
+    pub fn is_ready(&self) -> bool {
+        self.cooldown.as_ref().map_or(true, |t| t.finished())
+    }
+}

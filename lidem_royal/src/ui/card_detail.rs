@@ -104,10 +104,10 @@ fn setup_card_detail_ui(
                 ))
                 .with_children(|btn| {
                     btn.spawn((
-                        Text::new("←"),
+                        Text::new("<"),
                         TextFont {
-                            font: asset_server.load("fonts/Roboto-Bold.ttf"),
-                            font_size: 28.0,
+                            font: asset_server.load("fonts/Bungee-Regular.ttf"),
+                            font_size: 32.0,
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -120,12 +120,13 @@ fn setup_card_detail_ui(
                     Node {
                         width: Val::Percent(90.0),
                         max_width: Val::Px(600.0),
-                        height: Val::Percent(85.0),
-                        margin: UiRect::top(Val::Px(80.0)),
+                        height: Val::Percent(90.0),
+                        margin: UiRect::top(Val::Px(70.0)),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
-                        padding: UiRect::all(Val::Px(20.0)),
-                        row_gap: Val::Px(20.0),
+                        padding: UiRect::new(Val::Px(15.0), Val::Px(15.0), Val::Px(15.0), Val::Px(15.0)),
+                        row_gap: Val::Px(10.0),
+                        overflow: Overflow::clip(),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.05, 0.05, 0.1, 0.9)),
@@ -157,16 +158,16 @@ fn spawn_card_detail_content(
     is_owned: bool,
 ) {
     let rarity_color = match card.rarity.as_str() {
-        "legendary" => Color::srgb(1.0, 0.84, 0.0),
-        "epic" => Color::srgb(0.6, 0.2, 0.8),
-        "rare" => Color::srgb(0.2, 0.6, 1.0),
+        "Legendary" => Color::srgb(1.0, 0.84, 0.0),
+        "Epic" => Color::srgb(0.6, 0.2, 0.8),
+        "Rare" => Color::srgb(0.2, 0.6, 1.0),
         _ => Color::srgb(0.6, 0.6, 0.6),
     };
 
     let rarity_text = match card.rarity.as_str() {
-        "legendary" => "LÉGENDAIRE",
-        "epic" => "ÉPIQUE",
-        "rare" => "RARE",
+        "Legendary" => "LEGENDAIRE",
+        "Epic" => "EPIQUE",
+        "Rare" => "RARE",
         _ => "COMMUNE",
     };
 
@@ -176,7 +177,7 @@ fn spawn_card_detail_content(
     parent.spawn((
         Text::new(&card.label),
         TextFont {
-            font: asset_server.load("fonts/Roboto-Bold.ttf"),
+            font: asset_server.load("fonts/Bungee-Regular.ttf"),
             font_size: 32.0,
             ..default()
         },
@@ -197,7 +198,7 @@ fn spawn_card_detail_content(
             badge.spawn((
                 Text::new(rarity_text),
                 TextFont {
-                    font: asset_server.load("fonts/Roboto-Bold.ttf"),
+                    font: asset_server.load("fonts/Bungee-Regular.ttf"),
                     font_size: 14.0,
                     ..default()
                 },
@@ -304,10 +305,11 @@ fn spawn_card_detail_content(
         .with_children(|info_container| {
             // Type de carte
             let type_text = match card.card_type.as_str() {
-                "troop" => "Type: Troupe",
-                "spell" => "Type: Sort",
-                "building" => "Type: Bâtiment",
-                _ => "Type: Inconnu",
+                "Troop" => "Type: Troupe",
+                "Combattant" => "Type: Combattant",
+                "Building" => "Type: Batiment",
+                "Spell" => "Type: Sort",
+                _ => &format!("Type: {}", card.card_type),
             };
             info_container.spawn((
                 Text::new(type_text),
@@ -411,22 +413,25 @@ fn spawn_card_detail_content(
     parent
         .spawn((
             Node {
-                padding: UiRect::new(Val::Px(20.0), Val::Px(20.0), Val::Px(10.0), Val::Px(10.0)),
+                width: Val::Percent(100.0),
+                padding: UiRect::all(Val::Px(15.0)),
                 margin: UiRect::top(Val::Px(10.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
             },
             BackgroundColor(if is_owned {
-                Color::srgba(0.2, 0.7, 0.3, 0.3)
+                Color::srgba(0.2, 0.7, 0.3, 0.5)
             } else {
-                Color::srgba(0.7, 0.2, 0.2, 0.3)
+                Color::srgba(0.7, 0.2, 0.2, 0.5)
             }),
             BorderRadius::all(Val::Px(10.0)),
         ))
         .with_children(|status| {
             status.spawn((
-                Text::new(if is_owned { "[OK] Carte possedee" } else { "[X] Carte non acquise" }),
+                Text::new(if is_owned { "Carte possedee" } else { "Carte non acquise" }),
                 TextFont {
-                    font: asset_server.load("fonts/Roboto-Bold.ttf"),
+                    font: asset_server.load("fonts/Bungee-Regular.ttf"),
                     font_size: 18.0,
                     ..default()
                 },
@@ -461,7 +466,7 @@ fn spawn_stat_item(
             stat.spawn((
                 Text::new(label),
                 TextFont {
-                    font: asset_server.load("fonts/Roboto-Bold.ttf"),
+                    font: asset_server.load("fonts/Bungee-Regular.ttf"),
                     font_size: 14.0,
                     ..default()
                 },
@@ -472,7 +477,7 @@ fn spawn_stat_item(
             stat.spawn((
                 Text::new(value.to_string()),
                 TextFont {
-                    font: asset_server.load("fonts/Roboto-Bold.ttf"),
+                    font: asset_server.load("fonts/Bungee-Regular.ttf"),
                     font_size: 32.0,
                     ..default()
                 },
