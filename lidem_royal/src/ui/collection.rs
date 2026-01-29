@@ -1,4 +1,5 @@
 use super::AppState;
+use super::card_detail::SelectedCard;
 use crate::client::network::{fetch_user_card_ids, fetch_all_cards, Card};
 use crate::client::session;
 use crate::components::card::CardComponent;
@@ -32,7 +33,7 @@ impl Plugin for CollectionPlugin {
             .init_resource::<CollectionState>()
             .init_resource::<CollectionScrollTracking>()
             .add_systems(OnEnter(AppState::Collection), (setup_collection_ui, load_user_cards))
-            .add_systems(Update, (poll_user_cards, refresh_collection_display, collection_scroll_system, update_background).run_if(in_state(AppState::Collection)))
+            .add_systems(Update, (poll_user_cards, refresh_collection_display, collection_scroll_system, update_background, card_click_system).run_if(in_state(AppState::Collection)))
             .add_systems(OnExit(AppState::Collection), cleanup_collection_ui);
     }
 }
@@ -227,38 +228,48 @@ fn setup_collection_ui(
     // Camera
     commands.spawn((Camera2d, CollectionScreen));
 
-    // Main container with scroll
+    // Main container
     commands
         .spawn((
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                overflow: Overflow::clip(),
                 ..default()
-            },
-            ScrollableContainer {
-                position: 0.0,
-                max_scroll: 2000.0, // Sera ajusté dynamiquement
             },
             CollectionScreen,
         ))
         .with_children(|parent| {
-            // Scrollable content wrapper
+            // Scrollable area (83% height - navbar takes 17%)
             parent.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    max_width: Val::Px(800.0),
+                    height: Val::Percent(83.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    padding: UiRect::all(Val::Px(20.0)),
-                    position_type: PositionType::Relative,
-                    top: Val::Px(0.0),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
-                ScrollableContent,
-            )).with_children(|content| {
+                ScrollableContainer {
+                    position: 0.0,
+                    max_scroll: 2000.0,
+                },
+            ))
+            .with_children(|scroll_area| {
+                // Scrollable content wrapper
+                scroll_area.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        max_width: Val::Px(800.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::all(Val::Px(20.0)),
+                        position_type: PositionType::Relative,
+                        top: Val::Px(0.0),
+                        ..default()
+                    },
+                    ScrollableContent,
+                )).with_children(|content| {
             // Title
                 content.spawn((
                     Text::new("Collection"),
@@ -348,15 +359,16 @@ fn setup_collection_ui(
                         justify_content: JustifyContent::Center,
                         column_gap: Val::Px(15.0),
                         row_gap: Val::Px(15.0),
-                        margin: UiRect::bottom(Val::Px(120.0)), // Plus d'espace pour la navbar
+                        padding: UiRect::bottom(Val::Px(50.0)),
                         min_height: Val::Px(50.0),
                         ..default()
                     },
                     UnownedCardsSection,
                 ));
             });
+            }); // Fin scroll_area
 
-            // Navbar
+            // Navbar (en dehors de la zone scrollable)
             spawn_navbar(parent, &asset_server);
         });
 }
@@ -474,6 +486,7 @@ fn spawn_card_entity(
 
     parent
         .spawn((
+            Button,
             Node {
                 width: Val::Px(110.0),
                 height: Val::Px(150.0),
@@ -605,12 +618,11 @@ fn collection_scroll_system(
         let total_cards = state.all_cards.len();
         let rows = (total_cards as f32 / cards_per_row as f32).ceil();
         
-        // Header (title + sections) ~200px + card rows * (150 + 15) + bottom margin 120px
-        let estimated_content_height = 200.0 + rows * 165.0 + 120.0;
+        // Header (title + sections) ~350px + card rows * (card height 150 + gap 15) + extra padding
+        let estimated_content_height = 350.0 + rows * 165.0 + 80.0;
         
-        // Account for navbar height (~17% of window)
-        let navbar_height = window_height * 0.17;
-        let visible_height = window_height - navbar_height;
+        // Visible height is 83% of window (scroll area height)
+        let visible_height = window_height * 0.83;
         
         let max_scroll = (estimated_content_height - visible_height).max(0.0);
         
@@ -651,6 +663,45 @@ fn update_background(
         let new_image = asset_server.load(&image_path);
         if bg.image.id() != new_image.id() {
             bg.image = new_image;
+        }
+    }
+}
+
+/// Système de clic sur une carte - navigue vers la page de détail
+fn card_click_system(
+    mut interaction_query: Query<
+        (&Interaction, &CardComponent, &mut BackgroundColor),
+        (Changed<Interaction>, With<Button>),
+    >,
+    state: Res<CollectionState>,
+    mut selected_card: ResMut<SelectedCard>,
+    mut next_state: ResMut<NextState<AppState>>,
+) {
+    for (interaction, card_component, mut bg_color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                // Trouver la carte correspondante dans la liste
+                if let Some(card) = state.all_cards.iter().find(|c| c.id == card_component.card_id) {
+                    println!("[COLLECTION] Carte cliquée: {} (id: {})", card.label, card.id);
+                    
+                    // Stocker la carte sélectionnée dans la ressource
+                    selected_card.card = Some(card.clone());
+                    selected_card.is_owned = card_component.is_owned;
+                    
+                    // Naviguer vers la page de détail
+                    next_state.set(AppState::CardDetail);
+                }
+            }
+            Interaction::Hovered => {
+                // Effet de survol - éclaircir légèrement
+                let opacity = if card_component.is_owned { 1.0 } else { 0.5 };
+                *bg_color = BackgroundColor(Color::srgba(0.2, 0.2, 0.25, opacity));
+            }
+            Interaction::None => {
+                // Retour à la couleur normale
+                let opacity = if card_component.is_owned { 1.0 } else { 0.5 };
+                *bg_color = BackgroundColor(Color::srgba(0.1, 0.1, 0.15, opacity));
+            }
         }
     }
 }

@@ -11,6 +11,7 @@ pub mod components;
 mod game;
 
 mod collection; // Collections de cartes
+pub mod card_detail; // Détail d'une carte
 
 use bevy::prelude::*;
 use arena::ArenaPlugin;
@@ -22,7 +23,7 @@ use shop::ShopPlugin;
 use settings::SettingsPlugin;
 use timer::TimerPlugin;
 use collection::CollectionPlugin;
-
+use card_detail::CardDetailPlugin;
 
 use components::navbar::NavbarPlugin;
 
@@ -38,7 +39,8 @@ pub enum AppState {
     Shop,
     Settings,
     Navbar,
-    Collection
+    Collection,
+    CardDetail,
 }
 
 #[derive(Resource, Default)]
@@ -64,6 +66,7 @@ impl Plugin for UiPlugin {
                 TimerPlugin,
                 NavbarPlugin,
                 CollectionPlugin,
+                CardDetailPlugin,
             ));
     }
 }

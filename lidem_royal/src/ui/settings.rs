@@ -1588,7 +1588,7 @@ fn handle_avatar_preset_list_result(
         let Ok((container, children)) = container_query.get_single() else { continue };
         if let Some(children) = children {
             for child in children.iter() {
-                commands.entity(*child).despawn_recursive();
+                commands.entity(*child).try_despawn_recursive();
             }
         }
 
@@ -2062,7 +2062,7 @@ fn volume_mut(settings_state: &mut SettingsState, channel: AudioChannel) -> &mut
 /// Nettoie l’UI des paramètres lors de la sortie d’état.
 fn cleanup_settings_ui(mut commands: Commands, query: Query<Entity, With<SettingsScreen>>) {
     for entity in query.iter() {
-        commands.entity(entity).despawn_recursive();
+        commands.entity(entity).try_despawn_recursive();
     }
 }
 

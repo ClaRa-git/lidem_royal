@@ -9,8 +9,6 @@ mod constants; // Dossier de constantes utilisables dans tout le projet
 
 use client::game_data::GameData;
 use ui::UiPlugin;
-use timer::TimerPlugin;
-use ui::profile::ProfilePlugin;
 
 // Constantes pour la clarté
 const MOBILE_WIDTH: f32 = 480.0;
@@ -32,7 +30,5 @@ fn main() {
         }))
         .init_resource::<GameData>()
         .add_plugins(UiPlugin)
-        .add_plugins(TimerPlugin)
-        .add_plugins(ProfilePlugin)
         .run();
 }
