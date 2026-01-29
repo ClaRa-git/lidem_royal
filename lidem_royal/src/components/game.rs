@@ -58,7 +58,7 @@ pub fn play_card_system(
     mut interaction_query: Query<(&Interaction, &mut DeckCard, &mut BorderColor, Option<&mut ImageNode>), Changed<Interaction>>,
     mut elixir_query: Query<&mut ElixirBar>,
     mut hand: ResMut<Hand>,
-    mut deck: ResMut<Deck>,
+    _deck: Res<Deck>,
     asset_server: Res<AssetServer>,
 ) {
     for (interaction, mut card, mut border_color, image_opt) in interaction_query.iter_mut() {

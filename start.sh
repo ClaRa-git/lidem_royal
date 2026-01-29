@@ -47,28 +47,19 @@ echo "📋 [START] Logs d'initialisation:"
 docker compose logs mariadb 2>&1 | grep -E "\[INIT\]|ready for connections" | tail -10 || true
 
 # =========================
-# 2.5) Charger les fixtures
+# 2.5) Charger les fixtures (sans duplication)
 # =========================
-if [ -f "docker/fixtures.sql" ]; then
-  echo "📦 [START] Vérification des fixtures..."
-  
-  # Toujours exécuter les migrations/créations de tables (CREATE TABLE IF NOT EXISTS)
-  echo "📦 [START] Application des migrations de tables..."
-  docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql 2>/dev/null || true
-  
-  # Vérifier si des cartes existent déjà dans la base de données
-  CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
-  
-  if [ "$CARD_COUNT" -gt 0 ]; then
-    echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes trouvées)"
+# Vérifier AVANT toute exécution si des cartes existent déjà
+CARD_COUNT=$(docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game -sNe "SELECT COUNT(*) FROM cards;" 2>/dev/null || echo "0")
+
+if [ "$CARD_COUNT" -gt 0 ]; then
+  echo "✅ [START] Fixtures déjà présentes ($CARD_COUNT cartes), skip"
+elif [ -f "docker/fixtures.sql" ]; then
+  echo "📦 [START] Chargement des fixtures (table vide)..."
+  if docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql; then
+    echo "✅ [START] Fixtures chargées avec succès"
   else
-    echo "📦 [START] Chargement des fixtures (aucune carte trouvée)..."
-    docker exec -i lidem_mariadb mariadb -u root -plidem_root_password lidem_game < docker/fixtures.sql
-    if [ $? -eq 0 ]; then
-      echo "✅ [START] Fixtures chargées avec succès"
-    else
-      echo "⚠️  [START] Erreur lors du chargement des fixtures"
-    fi
+    echo "⚠️  [START] Erreur lors du chargement des fixtures"
   fi
 else
   echo "⚠️  [START] Fichier fixtures.sql introuvable, skip"
