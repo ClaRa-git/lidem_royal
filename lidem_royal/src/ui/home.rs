@@ -215,8 +215,6 @@ fn update_home_music_volume(
     }
 }
 
-
-
 fn handle_settings_button(
     mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<SettingsButton>)>,
     mut next_state: ResMut<NextState<AppState>>,
