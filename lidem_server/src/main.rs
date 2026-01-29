@@ -203,6 +203,19 @@ struct UserCardsResponse {
     message: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct BuyCardRequest {
+    token: String,
+    card_id: i64,
+    cost: u32,
+}
+
+#[derive(Serialize)]
+struct BuyCardResponse {
+    success: bool,
+    message: Option<String>,
+}
+
 #[tokio::main]
 async fn main() {
     // Charger les variables d'environnement depuis .env
@@ -237,6 +250,7 @@ async fn main() {
         .route("/user/audio_settings", post(get_audio_settings))
         .route("/user/audio_settings/update", post(update_audio_settings))
         .route("/user/cards", post(get_user_cards))
+        .route("/user/cards/buy", post(buy_card))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -1163,6 +1177,128 @@ async fn get_user_cards(
             }),
         ),
     }
+}
+
+/// Route POST /user/cards/buy - Acheter une carte avec des cooks
+async fn buy_card(
+    State(state): State<AppState>,
+    Json(payload): Json<BuyCardRequest>,
+) -> impl IntoResponse {
+    // Vérifier la session
+    let session = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(BuyCardResponse {
+                    success: false,
+                    message: Some("Session invalide".to_string()),
+                }),
+            );
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(BuyCardResponse {
+                    success: false,
+                    message: Some("Erreur serveur".to_string()),
+                }),
+            );
+        }
+    };
+
+    let user_id = session.user_id;
+
+    // Vérifier que l'utilisateur a assez de cooks
+    let cooks_row: Result<(i32,), _> = sqlx::query_as("SELECT cooks FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_one(&*state.db)
+        .await;
+
+    let current_cooks = match cooks_row {
+        Ok((c,)) => c,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(BuyCardResponse {
+                    success: false,
+                    message: Some("Erreur lors de la récupération des cooks".to_string()),
+                }),
+            );
+        }
+    };
+
+    let cost = payload.cost as i32;
+    if current_cooks < cost {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(BuyCardResponse {
+                success: false,
+                message: Some(format!(
+                    "Pas assez de cooks (besoin: {}, possédé: {})",
+                    cost, current_cooks
+                )),
+            }),
+        );
+    }
+
+    // Vérifier que la carte existe
+    if services::card_service::get_card_by_id(&state.db, payload.card_id)
+        .await
+        .ok()
+        .flatten()
+        .is_none()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(BuyCardResponse {
+                success: false,
+                message: Some("Carte introuvable".to_string()),
+            }),
+        );
+    }
+
+    // Déduire les cooks et ajouter la carte à l'utilisateur (transaction)
+    if let Err(e) = sqlx::query("UPDATE users SET cooks = cooks - ? WHERE id = ?")
+        .bind(cost)
+        .bind(user_id)
+        .execute(&*state.db)
+        .await
+    {
+        eprintln!("Erreur déduction cooks: {:?}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(BuyCardResponse {
+                success: false,
+                message: Some("Erreur lors de l'achat".to_string()),
+            }),
+        );
+    }
+
+    if let Err(e) = services::card_service::give_card_to_user(&state.db, user_id, payload.card_id, 1).await {
+        eprintln!("Erreur ajout carte: {:?}", e);
+        // Rollback des cooks si l'ajout de carte échoue
+        let _ = sqlx::query("UPDATE users SET cooks = cooks + ? WHERE id = ?")
+            .bind(cost)
+            .bind(user_id)
+            .execute(&*state.db)
+            .await;
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(BuyCardResponse {
+                success: false,
+                message: Some("Erreur lors de l'ajout de la carte".to_string()),
+            }),
+        );
+    }
+
+    (
+        StatusCode::OK,
+        Json(BuyCardResponse {
+            success: true,
+            message: None,
+        }),
+    )
 }
 
 // ==================== GAME ROUTES ====================
