@@ -1,6 +1,8 @@
 use super::AppState;
 use super::end_game::EndGameData;
 use bevy::prelude::*;
+use bevy::audio::PlaybackSettings;
+use bevy::tasks::AsyncComputeTaskPool;
 use crate::ui::timer::CombatManager;
 use crate::client::game_data::GameData;
 use crate::client::network::Card;
@@ -1671,6 +1673,7 @@ fn handle_tower_deaths_system(
     mut grid: ResMut<ArenaGrid>,
     mut troop_query: Query<(&mut TroopMovement, &mut CurrentTarget), Without<DeathTimer>>,
     query: Query<(Entity, &Tower), Without<DeathTimer>>,
+    asset_server: Res<AssetServer>,
 ) {
     for (entity, tower) in query.iter() {
         if tower.health <= 0.0 {
@@ -1706,6 +1709,11 @@ fn handle_tower_deaths_system(
                 movement.current_path_index = 0;
                 target.0 = None;
             }
+            // Joue le son d'explosion (Bevy >=0.11)
+            commands.spawn((
+                bevy::audio::AudioPlayer::new(asset_server.load("sounds/epic-cinematic-explosion-454857.mp3")),
+                PlaybackSettings::DESPAWN,
+            ));
             commands.entity(entity).insert(DeathTimer(Timer::from_seconds(0.8, TimerMode::Once)));
         }
     }
