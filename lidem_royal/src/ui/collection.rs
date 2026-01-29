@@ -7,6 +7,7 @@ use crate::constants::BACKGROUND_DIRECTORY;
 use crate::ui::components::navbar::spawn_navbar;
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
+use bevy::window::WindowResized;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -643,10 +644,14 @@ fn collection_scroll_system(
 }
 
 fn update_background(
+    mut resize_events: EventReader<WindowResized>,
     window_query: Query<&Window>,
     mut bg_query: Query<&mut ImageNode, With<CollectionBackground>>,
     asset_server: Res<AssetServer>,
 ) {
+    let Some(last_resize) = resize_events.read().last() else {
+        return;
+    };
     let window = window_query.single();
     let is_mobile = window.width() < 600.0;
     let is_tablet = window.width() >= 600.0 && window.width() < 900.0;

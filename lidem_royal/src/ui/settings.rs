@@ -6,6 +6,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use crate::client::{network, session};
 use crossbeam_channel::{unbounded, Receiver, Sender};
+use std::collections::HashMap;
 use rfd::AsyncFileDialog;
 use std::sync::OnceLock;
 
@@ -420,12 +421,14 @@ struct SettingsState {
     avatar_path_input: String,
     password_input: String,
     avatar_handle: Option<Handle<Image>>,
+    placeholder_handle: Option<Handle<Image>>,
     focused_field: Option<InputField>,
     music_volume: f32,
     sfx_volume: f32,
     avatar_pick_in_flight: bool,
     avatar_remote_in_flight: bool,
     avatar_presets: Vec<String>,
+    avatar_preset_thumbs: HashMap<String, Handle<Image>>,
 }
 
 impl Default for SettingsState {
@@ -435,12 +438,14 @@ impl Default for SettingsState {
             avatar_path_input: String::new(),
             password_input: String::new(),
             avatar_handle: None,
+            placeholder_handle: None,
             focused_field: None,
             music_volume: 0.5,
             sfx_volume: 0.5,
             avatar_pick_in_flight: false,
             avatar_remote_in_flight: false,
             avatar_presets: Vec::new(),
+            avatar_preset_thumbs: HashMap::new(),
         }
     }
 }
@@ -508,24 +513,27 @@ fn setup_settings_ui(
     
     let avatar_path = settings_state.avatar_path_input.trim().to_string();
     println!("[SETTINGS] Avatar path pour chargement: '{}'", avatar_path);
+    let placeholder = ensure_placeholder_avatar(&mut settings_state, &mut images);
+
     if is_remote_avatar_path(&avatar_path) {
         println!("[SETTINGS] Chargement avatar distant...");
-        settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+        settings_state.avatar_handle = Some(placeholder.clone());
         settings_state.avatar_remote_in_flight = true;
         request_remote_avatar(&avatar_remote_load_channel, avatar_path);
     } else if avatar_path.is_empty() {
         println!("[SETTINGS] Avatar path vide, récupération depuis session...");
         if let Some(token) = session::load_token() {
-            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+            settings_state.avatar_handle = Some(placeholder.clone());
             settings_state.avatar_remote_in_flight = true;
             request_remote_avatar_from_session(&avatar_remote_load_channel, token);
         } else {
-            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+            settings_state.avatar_handle = Some(placeholder.clone());
         }
     } else {
-        settings_state.avatar_handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
+        let handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
             .ok()
-            .or_else(|| Some(create_placeholder_avatar(&mut images)));
+            .unwrap_or_else(|| placeholder.clone());
+        set_settings_avatar_handle(&mut settings_state, &mut images, handle);
     }
 
     commands.spawn((Camera2d, SettingsScreen));
@@ -1593,7 +1601,7 @@ fn handle_avatar_pick_result(
         // Display local preview immediately
         match load_avatar_from_bytes(bytes, &mut images) {
             Ok(handle) => {
-                settings_state.avatar_handle = Some(handle);
+                set_settings_avatar_handle(&mut settings_state, &mut images, handle);
                 if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                     **text = "Upload en cours...".to_string();
                     *color = TextColor(Color::srgb(0.9, 0.9, 0.9));
@@ -1700,6 +1708,8 @@ fn handle_avatar_preset_list_result(
             }
         }
 
+        let placeholder = ensure_placeholder_avatar(&mut settings_state, &mut images);
+
         commands.entity(container).with_children(|parent| {
             if settings_state.avatar_presets.is_empty() {
                 parent.spawn((
@@ -1713,7 +1723,8 @@ fn handle_avatar_preset_list_result(
                 ));
             } else {
                 for preset in &settings_state.avatar_presets {
-                    let placeholder = create_placeholder_avatar(&mut images);
+                    let cached_thumb = settings_state.avatar_preset_thumbs.get(preset).cloned();
+                    let thumb_handle = cached_thumb.unwrap_or_else(|| placeholder.clone());
                     parent
                         .spawn((
                             Button,
@@ -1729,7 +1740,7 @@ fn handle_avatar_preset_list_result(
                             BorderRadius::all(Val::Px(32.0)),
                             BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
                             // L’image est sur le bouton pour être découpée en rond.
-                            ImageNode::new(placeholder),
+                            ImageNode::new(thumb_handle),
                             PresetAvatarButton {
                                 filename: preset.clone(),
                             },
@@ -1873,7 +1884,7 @@ fn handle_avatar_remote_load_result(
         }
         let Some(bytes) = event.bytes.as_ref() else { continue };
         if let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) {
-            settings_state.avatar_handle = Some(handle);
+            set_settings_avatar_handle(&mut settings_state, &mut images, handle);
         }
     }
 }
@@ -1919,11 +1930,19 @@ fn handle_avatar_upload_result(
 fn handle_avatar_preset_thumb_result(
     mut events: EventReader<AvatarPresetThumbEvent>,
     mut images: ResMut<Assets<Image>>,
+    mut settings_state: ResMut<SettingsState>,
     mut thumb_query: Query<(&PresetAvatarImage, &mut ImageNode)>,
 ) {
     for event in events.read() {
         let Some(bytes) = event.bytes.as_ref() else { continue };
-        let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) else { continue };
+        let cached = settings_state.avatar_preset_thumbs.get(&event.filename).cloned();
+        let handle = if let Some(existing) = cached {
+            existing
+        } else {
+            let Ok(new_handle) = load_avatar_from_bytes(bytes, &mut images) else { continue };
+            settings_state.avatar_preset_thumbs.insert(event.filename.clone(), new_handle.clone());
+            new_handle
+        };
 
         for (image_marker, mut image_node) in &mut thumb_query {
             if image_marker.filename == event.filename {
@@ -2001,7 +2020,7 @@ fn handle_avatar_preset_apply_result(
         if let Some(ref bytes) = event.image_bytes {
             match load_avatar_from_bytes(bytes, &mut images) {
                 Ok(handle) => {
-                    settings_state.avatar_handle = Some(handle);
+                    set_settings_avatar_handle(&mut settings_state, &mut images, handle);
                     if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                         **text = event.message.clone();
                         *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
@@ -2168,10 +2187,52 @@ fn volume_mut(settings_state: &mut SettingsState, channel: AudioChannel) -> &mut
 }
 
 /// Nettoie l’UI des paramètres lors de la sortie d’état.
-fn cleanup_settings_ui(mut commands: Commands, query: Query<Entity, With<SettingsScreen>>) {
+fn cleanup_settings_ui(
+    mut commands: Commands,
+    query: Query<Entity, With<SettingsScreen>>,
+    mut settings_state: ResMut<SettingsState>,
+    mut images: ResMut<Assets<Image>>,
+) {
     for entity in query.iter() {
         commands.entity(entity).try_despawn_recursive();
     }
+
+    let placeholder = settings_state.placeholder_handle.clone();
+    if let Some(handle) = settings_state.avatar_handle.take() {
+        if Some(handle.clone()) != placeholder {
+            images.remove(handle.id());
+        }
+    }
+
+    for (_, handle) in settings_state.avatar_preset_thumbs.drain() {
+        images.remove(handle.id());
+    }
+}
+
+fn ensure_placeholder_avatar(
+    settings_state: &mut SettingsState,
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    if let Some(handle) = settings_state.placeholder_handle.clone() {
+        return handle;
+    }
+    let handle = create_placeholder_avatar(images);
+    settings_state.placeholder_handle = Some(handle.clone());
+    handle
+}
+
+fn set_settings_avatar_handle(
+    settings_state: &mut SettingsState,
+    images: &mut Assets<Image>,
+    new_handle: Handle<Image>,
+) {
+    let placeholder = settings_state.placeholder_handle.clone();
+    if let Some(old_handle) = settings_state.avatar_handle.take() {
+        if Some(old_handle.clone()) != placeholder && old_handle != new_handle {
+            images.remove(old_handle.id());
+        }
+    }
+    settings_state.avatar_handle = Some(new_handle);
 }
 
 /// Génère un avatar de secours 1x1 pour éviter un sprite vide.

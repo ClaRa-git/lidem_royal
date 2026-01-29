@@ -138,9 +138,15 @@ impl Default for GameDataChannel {
     }
 }
 
-fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
-    // Insert the UiAssetCache resource to start loading assets
-    commands.insert_resource(UiAssetCache::load(&asset_server));
+fn setup_loading_ui(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    asset_cache: Option<Res<UiAssetCache>>,
+) {
+    // Insert the UiAssetCache resource only once
+    if asset_cache.is_none() {
+        commands.insert_resource(UiAssetCache::load(&asset_server));
+    }
     
     let font = asset_server.load("fonts/Bungee-Regular.ttf");
 

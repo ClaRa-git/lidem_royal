@@ -690,13 +690,19 @@ pub enum AnimationDirection {
     Right,   // Vers la droite (walk_right)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TroopKind {
+    Soldier,
+    Dog,
+    Unknown,
+}
+
 #[derive(Component)]
 struct TroopAnimation {
     timer: Timer,
     current_frame: usize,
-    frames_front: Vec<Handle<Image>>,
-    frames_back: Vec<Handle<Image>>,
     current_direction: AnimationDirection,
+    kind: TroopKind,
 }
 
 // Health bar components (children of a Troop entity)
@@ -2314,11 +2320,11 @@ fn spawn_troop_system(
         // Utiliser le côté spécifié dans l'event
         let side = event.side;
 
-        // Utiliser les frames du cache au lieu de les recharger
-        let (frames_front, frames_back) = match troop_id {
-            "soldier" => (animation_cache.soldier_front.clone(), animation_cache.soldier_back.clone()),
-            "dog" => (animation_cache.dog_front.clone(), animation_cache.dog_back.clone()),
-            _ => (animation_cache.dog_front.clone(), animation_cache.dog_back.clone()),
+        // Déterminer le type de troupe pour réutiliser le cache d'animations sans cloner les frames
+        let troop_kind = match troop_id {
+            "soldier" => TroopKind::Soldier,
+            "dog" => TroopKind::Dog,
+            _ => TroopKind::Unknown,
         };
 
         // Incrémenter le compteur pour les prochains spawns dans cette frame
@@ -2328,9 +2334,19 @@ fn spawn_troop_system(
         }
 
         // Choisir l'animation selon le côté
+        let (front_frames, back_frames) = match troop_kind {
+            TroopKind::Soldier => (&animation_cache.soldier_front, &animation_cache.soldier_back),
+            TroopKind::Dog => (&animation_cache.dog_front, &animation_cache.dog_back),
+            TroopKind::Unknown => (&animation_cache.dog_front, &animation_cache.dog_back),
+        };
+
         let (initial_direction, first_frame) = match side {
-            Side::Player => (AnimationDirection::Front, frames_front[0].clone()),  // Joueur va vers le bas
-            Side::Enemy => (AnimationDirection::Back, frames_back[0].clone()),     // Ennemi va vers le haut
+            Side::Player => (AnimationDirection::Front, front_frames.get(0).cloned()),  // Joueur va vers le bas
+            Side::Enemy => (AnimationDirection::Back, back_frames.get(0).cloned()),     // Ennemi va vers le haut
+        };
+
+        let Some(first_frame) = first_frame else {
+            continue;
         };
 
         // Direction de mouvement
@@ -2380,9 +2396,8 @@ fn spawn_troop_system(
             TroopAnimation {
                 timer: Timer::from_seconds(0.08, TimerMode::Repeating),
                 current_frame: 0,
-                frames_front,
-                frames_back,
                 current_direction: initial_direction,
+                kind: troop_kind,
             },
             CurrentTarget(None),
             AttackTimer(Timer::from_seconds(1.0 / attack_speed, TimerMode::Repeating)),
@@ -2786,6 +2801,7 @@ fn troop_animation_system(
     time: Res<Time>,
     mut troop_query: Query<(&mut TroopAnimation, &mut Sprite), Without<DeathTimer>>,
     paused: Res<GamePaused>,
+    animation_cache: Res<AnimationCache>,
 ) {
     if paused.0 {
         return;
@@ -2795,23 +2811,27 @@ fn troop_animation_system(
         animation.timer.tick(time.delta());
 
         if animation.timer.just_finished() {
+            let (front_frames, back_frames) = match animation.kind {
+                TroopKind::Soldier => (&animation_cache.soldier_front, &animation_cache.soldier_back),
+                TroopKind::Dog => (&animation_cache.dog_front, &animation_cache.dog_back),
+                TroopKind::Unknown => (&animation_cache.dog_front, &animation_cache.dog_back),
+            };
+
             // Sélectionner les frames selon la direction et calculer le frame
             let (frame_count, new_frame_image) = match animation.current_direction {
                 AnimationDirection::Front | AnimationDirection::Left | AnimationDirection::Right => {
-                    let frames = &animation.frames_front;
-                    if frames.is_empty() {
+                    if front_frames.is_empty() {
                         continue;
                     }
-                    let next_frame = (animation.current_frame + 1) % frames.len();
-                    (next_frame, frames[next_frame].clone())
+                    let next_frame = (animation.current_frame + 1) % front_frames.len();
+                    (next_frame, front_frames[next_frame].clone())
                 }
                 AnimationDirection::Back => {
-                    let frames = &animation.frames_back;
-                    if frames.is_empty() {
+                    if back_frames.is_empty() {
                         continue;
                     }
-                    let next_frame = (animation.current_frame + 1) % frames.len();
-                    (next_frame, frames[next_frame].clone())
+                    let next_frame = (animation.current_frame + 1) % back_frames.len();
+                    (next_frame, back_frames[next_frame].clone())
                 }
             };
 
