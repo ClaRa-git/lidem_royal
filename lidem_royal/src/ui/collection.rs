@@ -240,14 +240,54 @@ fn setup_collection_ui(
             CollectionScreen,
         ))
         .with_children(|parent| {
-            // Scrollable area (83% height - navbar takes 17%)
+            // Header avec background + icône COLLECTION
             parent.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Percent(83.0),
+                    height: Val::Px(100.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+            ))
+            .with_children(|header| {
+                header.spawn((
+                    ImageNode {
+                        image: asset_server.load("ui/header/header_background.png"),
+                        ..default()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    ZIndex(-1),
+                ));
+                header.spawn((
+                    ImageNode {
+                        image: asset_server.load("ui/header/collection.png"),
+                        ..default()
+                    },
+                    Node {
+                        width: Val::Px(280.0),
+                        aspect_ratio: Some(3.5),
+                        ..default()
+                    },
+                ));
+            });
+
+            // Scrollable area (reste de l'espace - navbar prend 17%)
+            parent.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    flex_grow: 1.0,
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     overflow: Overflow::clip(),
+                    min_height: Val::Px(0.0),
                     ..default()
                 },
                 ScrollableContainer {
@@ -270,21 +310,6 @@ fn setup_collection_ui(
                     },
                     ScrollableContent,
                 )).with_children(|content| {
-            // Title
-                content.spawn((
-                    Text::new("Collection"),
-                    TextFont {
-                        font: asset_server.load("fonts/Roboto-Regular.ttf"),
-                        font_size: 40.0,
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    Node {
-                        margin: UiRect::bottom(Val::Px(30.0)),
-                        ..default()
-                    },
-                ));
-
                 // Loading indicator (shown while loading)
                 content.spawn((
                     Text::new("Chargement des cartes..."),
