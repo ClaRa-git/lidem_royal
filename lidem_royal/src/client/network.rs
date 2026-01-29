@@ -492,25 +492,36 @@ struct GameIdRequest {
     game_id: i64,
 }
 
+#[derive(Serialize)]
+struct PauseGameRequest {
+    game_id: i64,
+    paused: bool,
+}
+
 #[derive(Deserialize, Debug)]
 pub struct GameActionResponse {
     pub success: bool,
     pub message: String,
 }
 
-pub async fn pause_game(game_id: i64, token: &str) -> Result<GameActionResponse, String> {
-    let client = get_client();
-    let response = client
-        .post(format!("{}/game/pause", SERVER_URL))
-        .header("Authorization", format!("Bearer {}", token))
-        .json(&GameIdRequest { game_id })    
-        .send()
-        .await
-        .map_err(|e| format!("Erreur réseau: {}", e))?;
+pub async fn pause_game(game_id: i64, token: &str, paused: bool) -> Result<GameActionResponse, String> {
+     let client = get_client();
+     let response = client
+         .post(format!("{}/game/pause", SERVER_URL))
+         .header("Authorization", format!("Bearer {}", token))
+         .json(&PauseGameRequest { game_id, paused })
+         .send()
+         .await
+         .map_err(|e| format!("Erreur réseau: {}", e))?;
 
-    response
-        .json::<GameActionResponse>()
-        .await
+     // read status first, then consume the body (text) which takes ownership of the response
+     let status = response.status();
+     let body = response.text().await.unwrap_or_default();
+     if !status.is_success() {
+         return Err(format!("Server error: {} {}", status, body));
+     }
+ 
+    serde_json::from_str::<GameActionResponse>(&body)
         .map_err(|e| format!("Erreur parsing: {}", e))
 }
 
@@ -592,16 +603,17 @@ pub async fn create_game(user_id: i64, token: String) -> Result<i64, String> {
 /// Abandonne une partie
 pub async fn abandon_game(game_id: i64, token: &str, payload: AbandonGameRequest) -> Result<(), String> {
      let client = reqwest::Client::new();
-     let resp = client
+     let response = client
          .post(format!("{}/games/{}/abandon", SERVER_URL, game_id))
          .bearer_auth(token)
-         .json(&payload) // <-- envoie Content-Type: application/json
+         .json(&payload)
          .send()
          .await
          .map_err(|e| format!("Erreur réseau: {}", e))?;
 
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    // read status first, then consume body (text) which takes ownership
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
     println!("DEBUG abandon_game response: {} {}", status, body);
 
     if !status.is_success() {

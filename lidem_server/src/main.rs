@@ -224,6 +224,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/games/user/:user_id", get(get_user_games))
         .route("/games/user/:user_id/active", get(get_active_game))
         .route("/games/user/:user_id/stats", get(get_user_stats))
+        .route("/game/pause", post(pause_game_route))
         .nest_service("/download_avatar", ServeDir::new("download_avatar"))
         .layer(cors)
         .with_state(state);
@@ -1534,7 +1535,19 @@ struct AbandonGameRequest {
     replay_data: Option<String>,
 }
 
-// Remplacer (ou adapter) le handler actuel /games/:id/abandon par quelque chose comme :
+#[derive(Debug, Deserialize)]
+struct PauseGameRequest {
+    game_id: i64,
+    paused: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct GameActionResponse {
+    success: bool,
+    message: String,
+}
+
+/// Remplacer (ou adapter) le handler actuel /games/:id/abandon par quelque chose comme :
 async fn handle_abandon_game(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1616,4 +1629,73 @@ async fn handle_abandon_game(
              )
          }
      }
+}
+
+/// Route POST /game/pause
+async fn pause_game_route(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<PauseGameRequest>,
+) -> impl IntoResponse {
+    // Auth header
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) {
+        Some(t) => t,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(GameActionResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                }),
+            );
+        }
+    };
+
+    // verify token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(GameActionResponse {
+                success: false,
+                message: "Token invalide".to_string(),
+            }),
+        );
+    }
+
+    // update is_paused column (tinyint)
+    let paused_val: i32 = if payload.paused { 1 } else { 0 };
+    let res = sqlx::query(
+        r#"
+        UPDATE games SET
+            is_paused = ?,
+            updated_at = NOW()
+        WHERE id = ?
+        "#,
+    )
+    .bind(paused_val)
+    .bind(payload.game_id)
+    .execute(state.db.as_ref())
+    .await;
+
+    match res {
+        Ok(_) => (
+            StatusCode::OK,
+            Json(GameActionResponse {
+                success: true,
+                message: if payload.paused { "Partie mise en pause".into() } else { "Partie reprise".into() },
+            }),
+        ),
+        Err(e) => {
+            eprintln!("DB error on pause: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GameActionResponse {
+                    success: false,
+                    message: "Erreur base de données".into(),
+                }),
+            )
+        }
+    }
 }

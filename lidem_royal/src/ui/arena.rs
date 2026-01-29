@@ -933,7 +933,10 @@ fn handle_button_clicks(
 
             let rt = get_runtime();
             rt.spawn(async move {
-                let _ = crate::ui::game::pause_button(game_id, &token_clone, paused_state).await;
+                // Persist pause state on server
+                if let Err(err) = crate::client::network::pause_game(game_id, &token_clone, paused_state).await {
+                    eprintln!("❌ Erreur pause persist: {}", err);
+                }
             });
         }
 
