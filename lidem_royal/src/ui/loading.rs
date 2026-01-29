@@ -1,4 +1,4 @@
-use crate::client::{asset_cache::UiAssetCache, network, session};
+use crate::client::{asset_cache::UiAssetCache, game_data::GameData, network, session};
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::time::Duration;
@@ -18,6 +18,7 @@ pub struct LoadingPlugin;
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SessionCheckChannel>()
+            .init_resource::<GameDataChannel>()
             .init_resource::<LoadingProgress>()
             .init_resource::<LoadingStatusTimer>()
             .add_event::<SessionCheckResult>()
@@ -28,6 +29,7 @@ impl Plugin for LoadingPlugin {
                     reset_loading_progress,
                     reset_loading_status_timer,
                     check_session,
+                    load_game_data,
                 ),
             )
             .add_systems(
@@ -37,6 +39,7 @@ impl Plugin for LoadingPlugin {
                     update_loading_ui,
                     update_loading_status,
                     poll_session_results,
+                    poll_game_data_results,
                     handle_session_result,
                 )
                     .run_if(in_state(AppState::Loading)),
@@ -71,6 +74,17 @@ struct SessionCheckChannel {
 }
 
 #[derive(Resource)]
+struct GameDataChannel {
+    sender: Sender<GameDataResult>,
+    receiver: Receiver<GameDataResult>,
+}
+
+struct GameDataResult {
+    success: bool,
+    game_data: Option<GameData>,
+}
+
+#[derive(Resource)]
 struct LoadingProgress {
     elapsed: f32,
     duration: f32,
@@ -81,6 +95,7 @@ struct LoadingProgress {
     session_result: Option<SessionCheckResult>,
     session_checked: bool,
     session_wait_secs: f32,
+    game_data_loaded: bool,
 }
 
 #[derive(Resource)]
@@ -104,11 +119,19 @@ impl Default for LoadingProgress {
             session_result: None,
             session_checked: false,
             session_wait_secs: 0.0,
+            game_data_loaded: false,
         }
     }
 }
 
 impl Default for SessionCheckChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+impl Default for GameDataChannel {
     fn default() -> Self {
         let (sender, receiver) = unbounded();
         Self { sender, receiver }
@@ -211,7 +234,7 @@ fn setup_loading_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 
 fn reset_loading_progress(mut progress: ResMut<LoadingProgress>) {
-    progress.elapsed = 0.0;
+    *progress = LoadingProgress::default();
 }
 
 fn reset_loading_status_timer(mut timer: ResMut<LoadingStatusTimer>) {
@@ -273,8 +296,10 @@ fn compute_progress(progress: &LoadingProgress) -> f32 {
     };
 
     let network_ratio = if progress.network_done { 1.0 } else { 0.0 };
+    
+    let game_data_ratio = if progress.game_data_loaded { 1.0 } else { 0.0 };
 
-    ((time_ratio * 0.3) + (asset_ratio * 0.5) + (network_ratio * 0.2)).clamp(0.0, 1.0)
+    ((time_ratio * 0.2) + (asset_ratio * 0.4) + (network_ratio * 0.2) + (game_data_ratio * 0.2)).clamp(0.0, 1.0)
 }
 
 fn update_loading_ui(
@@ -380,6 +405,57 @@ fn poll_session_results(
     }
 }
 
+fn load_game_data(game_data_channel: Res<GameDataChannel>) {
+    let sender = game_data_channel.sender.clone();
+
+    println!("[LOADING] Chargement des données du jeu...");
+
+    let rt = get_runtime();
+    rt.spawn(async move {
+        let mut game_data = GameData::new();
+        match game_data.cache_mut().load().await {
+            Ok(()) => {
+                println!("[LOADING] Données du jeu chargées ({} cartes)", game_data.cache().get_all_cards().len());
+                let _ = sender.send(GameDataResult {
+                    success: true,
+                    game_data: Some(game_data),
+                });
+            }
+            Err(e) => {
+                println!("[LOADING] Erreur chargement données: {}", e);
+                let _ = sender.send(GameDataResult {
+                    success: false,
+                    game_data: None,
+                });
+            }
+        }
+    });
+}
+
+fn poll_game_data_results(
+    mut commands: Commands,
+    game_data_channel: Res<GameDataChannel>,
+    mut progress: ResMut<LoadingProgress>,
+    existing_game_data: Option<Res<GameData>>,
+) {
+    // If GameData already exists, mark as loaded and drain the channel
+    if existing_game_data.is_some() {
+        progress.game_data_loaded = true;
+        // Drain any pending results to avoid stale data
+        while game_data_channel.receiver.try_recv().is_ok() {}
+        return;
+    }
+    
+    while let Ok(result) = game_data_channel.receiver.try_recv() {
+        progress.game_data_loaded = result.success;
+        
+        if let Some(game_data) = result.game_data {
+            commands.insert_resource(game_data);
+            println!("[LOADING] GameData insérée comme ressource");
+        }
+    }
+}
+
 fn handle_session_result(
     mut next_state: ResMut<NextState<AppState>>,
     mut logged_user: ResMut<LoggedUser>,
@@ -394,6 +470,11 @@ fn handle_session_result(
 
     // Ensure assets are loaded
     if !progress.assets_loaded {
+        return;
+    }
+    
+    // Ensure game data is loaded
+    if !progress.game_data_loaded {
         return;
     }
 

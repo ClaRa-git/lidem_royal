@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use reqwest;
-use once_cell::sync::OnceCell; // si vous avez déjà un client partagé, adaptez
+use once_cell::sync::OnceCell;
 
 const SERVER_URL: &str = "http://127.0.0.1:3000";
 
@@ -8,7 +8,7 @@ pub fn server_url() -> &'static str {
     SERVER_URL
 }
 
-/// Client HTTP global partagé (avec connection pooling)
+/// Shared HTTP client with connection pooling
 static HTTP_CLIENT: OnceCell<reqwest::Client> = OnceCell::new();
 
 fn get_client() -> &'static reqwest::Client {
@@ -95,6 +95,16 @@ struct ChangeUsernameRequest {
 pub struct ChangeUsernameResponse {
     pub success: bool,
     pub message: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct UserCooksResponse {
+    pub cooks: u32,
+}
+
+#[derive(Serialize)]
+pub struct UpdateCooksRequest {
+    pub cooks: u32,
 }
 
 /// Enregistre un nouveau compte sur le serveur
@@ -309,6 +319,260 @@ pub async fn change_username(token: String, new_username: String) -> Result<Chan
     Ok(change_response)
 }
 
+// ------------------------ Additional endpoints merged ------------------------
+
+// User cooks (currency) API
+/// Get user's cooks
+pub async fn get_user_cooks(token: String) -> Result<u32, String> {
+    let client = get_client();
+    let response = client
+        .get(format!("{}/api/user/cooks", server_url()))
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if response.status().is_success() {
+        let user_cooks: UserCooksResponse = response
+            .json()
+            .await
+            .map_err(|e| format!("Erreur parsing JSON: {}", e))?;
+        Ok(user_cooks.cooks)
+    } else {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        Err(format!("Erreur {}: {}", status, error_text))
+    }
+}
+
+/// Update user's cooks
+pub async fn update_user_cooks(token: String, cooks: u32) -> Result<(), String> {
+    let client = get_client();
+    let request_body = UpdateCooksRequest { cooks };
+    let response = client
+        .post(format!("{}/api/user/cooks", server_url()))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        Err(format!("Erreur {}: {}", status, error_text))
+    }
+}
+
+// User cards API
+#[derive(Serialize)]
+struct UserCardsRequest {
+    token: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct UserCardsResponse {
+    pub success: bool,
+    pub owned_card_ids: Vec<i64>,
+    pub message: Option<String>,
+}
+
+pub async fn fetch_user_card_ids(token: &str) -> Result<UserCardsResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/cards", SERVER_URL))
+        .json(&UserCardsRequest { token: token.to_string() })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let user_cards_response = response
+        .json::<UserCardsResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(user_cards_response)
+}
+
+// Buy card
+#[derive(Serialize)]
+struct BuyCardRequest {
+    token: String,
+    card_id: i64,
+    cost: u32,
+}
+
+#[derive(Deserialize, Debug)]
+struct BuyCardResponse {
+    success: bool,
+    message: Option<String>,
+}
+
+pub async fn buy_card(token: &str, card_id: i64, cost: u32) -> Result<(), String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/cards/buy", SERVER_URL))
+        .json(&BuyCardRequest {
+            token: token.to_string(),
+            card_id,
+            cost,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        let error_text = response.text().await.unwrap_or_default();
+        return Err(format!("Erreur serveur: {}", error_text));
+    }
+
+    let buy_response = response
+        .json::<BuyCardResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    if !buy_response.success {
+        return Err(buy_response
+            .message
+            .unwrap_or_else(|| "Achat échoué".to_string()));
+    }
+
+    Ok(())
+}
+
+// Game creation / abandon / complete
+#[derive(Serialize)]
+struct CreateGameRequest {
+    user_id: i64,
+    arena_id: i64,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct CreateGameResponse {
+    pub success: bool,
+    pub message: String,
+    pub game_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AbandonGameRequest {
+    pub opponent_id: Option<i64>,
+    pub user_deck_id: Option<i64>,
+    pub user_trophies_change: Option<i32>,
+    pub opponent_trophies_change: Option<i32>,
+    pub duration_seconds: Option<i32>,
+    pub replay_data: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct AbandonGameResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+pub async fn create_game(user_id: i64, token: String) -> Result<i64, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/games/create", SERVER_URL))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&CreateGameRequest { user_id, arena_id: 1 })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let result: CreateGameResponse = response
+        .json()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    if result.success {
+        result.game_id.ok_or("Game ID manquant".to_string())
+    } else {
+        Err(result.message)
+    }
+}
+
+pub async fn abandon_game(game_id: i64, token: &str, payload: AbandonGameRequest) -> Result<(), String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/games/{}/abandon", SERVER_URL, game_id))
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    println!("DEBUG abandon_game response: {} {}", status, body);
+
+    if !status.is_success() {
+        return Err(format!("Server error: {} {}", status, body));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct CompleteGameRequest {
+    winner_id: Option<i64>,
+    user_crowns: i8,
+    opponent_crowns: i8,
+    user_trophies_change: i32,
+    opponent_trophies_change: i32,
+    duration_seconds: i32,
+}
+
+pub async fn complete_game(
+    game_id: i64,
+    token: &str,
+    is_victory: bool,
+    duration_seconds: i32,
+) -> Result<GameActionResponse, String> {
+    let client = get_client();
+    let user_id = 1; // TODO: derive from session/token
+    let (winner_id, user_crowns, opponent_crowns, trophies_change) = if is_victory {
+        (Some(user_id), 3, 0, 25)
+    } else {
+        (None, 0, 3, -15)
+    };
+
+    let response = client
+        .post(format!("{}/games/{}/complete", SERVER_URL, game_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&CompleteGameRequest {
+            winner_id,
+            user_crowns,
+            opponent_crowns,
+            user_trophies_change: trophies_change,
+            opponent_trophies_change: -trophies_change,
+            duration_seconds,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let result = response
+        .json::<GameActionResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(result)
+}
+
 // ============================================================================
 // Audio Settings API
 // ============================================================================
@@ -483,7 +747,6 @@ pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
 
 // TODO: Add when server endpoints are ready
 // pub async fn fetch_user_profile(token: &str) -> Result<UserProfile, String>
-// pub async fn fetch_user_cards(token: &str) -> Result<Vec<UserCard>, String>
 // pub async fn fetch_user_decks(token: &str) -> Result<Vec<Deck>, String>
 // pub async fn create_deck(token: &str, label: &str) -> Result<i64, String>
 // pub async fn update_deck(token: &str, deck_id: i64, cards: Vec<i64>) -> Result<(), String>
@@ -539,139 +802,4 @@ pub async fn quit_game(game_id: i64, token: &str) -> Result<GameActionResponse, 
         .json::<GameActionResponse>()
         .await
         .map_err(|e| format!("Erreur parsing: {}", e))
-}
-
-#[derive(Serialize)]
-struct CreateGameRequest {
-    user_id: i64,
-    arena_id: i64,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct CreateGameResponse {
-    pub success: bool,
-    pub message: String,
-    pub game_id: Option<i64>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AbandonGameRequest {
-    pub opponent_id: Option<i64>,
-    pub user_deck_id: Option<i64>,
-    pub user_trophies_change: Option<i32>,
-    pub opponent_trophies_change: Option<i32>,
-    pub duration_seconds: Option<i32>,
-    pub replay_data: Option<String>,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct AbandonGameResponse {
-    pub success: bool,
-    pub message: String,
-}
-
-/// Crée une nouvelle partie
-pub async fn create_game(user_id: i64, token: String) -> Result<i64, String> {
-    let client = get_client();
-    let response = client
-        .post(format!("{}/games/create", SERVER_URL))
-        .header("Authorization", format!("Bearer {}", token))
-        .json(&CreateGameRequest {
-            user_id,
-            arena_id: 1, // Arène par défaut, à ajuster selon vos besoins
-        })
-        .send()
-        .await
-        .map_err(|e| format!("Erreur réseau: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Server error: {}", response.status()));
-    }
-
-    let result: CreateGameResponse = response
-        .json()
-        .await
-        .map_err(|e| format!("Erreur parsing: {}", e))?;
-
-    if result.success {
-        result.game_id.ok_or("Game ID manquant".to_string())
-    } else {
-        Err(result.message)
-    }
-}
-
-/// Abandonne une partie
-pub async fn abandon_game(game_id: i64, token: &str, payload: AbandonGameRequest) -> Result<(), String> {
-     let client = reqwest::Client::new();
-     let response = client
-         .post(format!("{}/games/{}/abandon", SERVER_URL, game_id))
-         .bearer_auth(token)
-         .json(&payload)
-         .send()
-         .await
-         .map_err(|e| format!("Erreur réseau: {}", e))?;
-
-    // read status first, then consume body (text) which takes ownership
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    println!("DEBUG abandon_game response: {} {}", status, body);
-
-    if !status.is_success() {
-        return Err(format!("Server error: {} {}", status, body));
-    }
-    Ok(())
-}
-
-#[derive(Serialize)]
-struct CompleteGameRequest {
-    winner_id: Option<i64>,
-    user_crowns: i8,
-    opponent_crowns: i8,
-    user_trophies_change: i32,
-    opponent_trophies_change: i32,
-    duration_seconds: i32,
-}
-
-/// Termine une partie
-pub async fn complete_game(
-    game_id: i64,
-    token: &str,
-    is_victory: bool,
-    duration_seconds: i32,
-) -> Result<GameActionResponse, String> {
-    let client = get_client();
-    
-    // Simuler les données de fin de partie
-    let user_id = 1; // À récupérer depuis le token/session
-    let (winner_id, user_crowns, opponent_crowns, trophies_change) = if is_victory {
-        (Some(user_id), 3, 0, 25) // Victoire
-    } else {
-        (None, 0, 3, -15) // Défaite
-    };
-    
-    let response = client
-        .post(format!("{}/games/{}/complete", SERVER_URL, game_id))
-        .header("Authorization", format!("Bearer {}", token))
-        .json(&CompleteGameRequest {
-            winner_id,
-            user_crowns,
-            opponent_crowns,
-            user_trophies_change: trophies_change,
-            opponent_trophies_change: -trophies_change,
-            duration_seconds,
-        })
-        .send()
-        .await
-        .map_err(|e| format!("Erreur réseau: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Server error: {}", response.status()));
-    }
-
-    let result = response
-        .json::<GameActionResponse>()
-        .await
-        .map_err(|e| format!("Erreur parsing: {}", e))?;
-
-    Ok(result)
 }

@@ -1,6 +1,10 @@
 use super::AppState;
+use super::end_game::EndGameData;
 use bevy::prelude::*;
 use crate::ui::timer::CombatManager;
+use crate::client::game_data::GameData;
+use crate::client::network::Card;
+use std::collections::VecDeque;
 
 // <<< ajouté : déclaration minimale du plugin
 pub struct ArenaPlugin;
@@ -8,7 +12,7 @@ pub struct ArenaPlugin;
 /* ===================== Components ===================== */
 
 use crate::components::{
-    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    deck_battle::{setup_deck_ui, deck_cooldown_system, setup_elixir_bar, bind_overlays_to_cards, CardData},
     elixir::elixir_regen_system,
     card::DeckCard,
 };
@@ -31,15 +35,19 @@ const TOWER_HEALTH_BAR_WIDTH: f32 = 24.0;
 const TOWER_HEALTH_BAR_HEIGHT: f32 = 4.0;
 const TOWER_HEALTH_BAR_Y_OFFSET: f32 = 14.0;
 
-// Tower constants - taille réduite pour correspondre à ~2x2 cellules de grille
-const TOWER_SIZE: f32 = 18.0;
+// Tower constants
 const TOWER_HEALTH: f32 = 3000.0;
-// Offsets pour les tours - gauche et droite séparés
-const TOWER_LEFT_OFFSET_X: f32 = -2.0;  // Tour gauche décalée vers la gauche
-const TOWER_RIGHT_OFFSET_X: f32 = 2.0;  // Tour droite décalée vers la droite
-const TOWER_OFFSET_Y: f32 = 3.0;        // Décalage vertical (bleu vers le haut, rouge vers le bas)
 // Rayon d'obstacle autour des tours pour le pathfinding (en cellules)
 const TOWER_OBSTACLE_RADIUS: i32 = 2;
+
+// Default troop stats (fallbacks)
+const DEFAULT_TROOP_HEALTH: f32 = 500.0;
+const DEFAULT_TROOP_DAMAGE: f32 = 150.0;
+const DEFAULT_TROOP_RANGE: f32 = 5.0;
+const DEFAULT_TROOP_ATTACK_SPEED: f32 = 1.0;
+const DEFAULT_TROOP_MOVEMENT_SPEED: f32 = 50.0;
+const MOVEMENT_SPEED_SCALE: f32 = 50.0; // convert DB units to pixels/sec
+const MIN_ATTACK_SPEED: f32 = 0.2;
 
 // Map layout constants - positions des tours en coordonnées de grille
 // Le joueur est en haut (rows 0-43), l'ennemi en bas (rows 44-87)
@@ -257,6 +265,23 @@ impl ArenaGrid {
         }
     }
 
+    /// Libère une zone carrée autour d'une tour détruite
+    fn clear_tower_area(&mut self, center_col: usize, center_row: usize) {
+        let radius = TOWER_OBSTACLE_RADIUS;
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let col = center_col as i32 + dx;
+                let row = center_row as i32 + dy;
+
+                if col >= 0 && col < GRID_COLS as i32 && row >= 0 && row < GRID_ROWS as i32 {
+                    let col = col as usize;
+                    let row = row as usize;
+                    self.set_cell_content(col, row, CellContent::Empty);
+                }
+            }
+        }
+    }
+
     /// Trouve le pont le plus proche pour une position donnée
     pub fn find_nearest_bridge(&self, col: usize) -> (usize, usize) {
         let bridge_left_center = (BRIDGE_LEFT_COL_START + BRIDGE_LEFT_COL_END) / 2;
@@ -431,6 +456,157 @@ fn simplify_path(path: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     simplified
 }
 
+fn find_end_goal(grid: &ArenaGrid, side: Side, preferred_col: usize) -> (usize, usize) {
+    let end_row = match side {
+        Side::Player => GRID_ROWS.saturating_sub(1),
+        Side::Enemy => 0,
+    };
+
+    let center_col = GRID_COLS / 2;
+    let mut rows_to_check = vec![end_row];
+    for i in 1..=6 {
+        if side == Side::Player {
+            if end_row >= i {
+                rows_to_check.push(end_row - i);
+            }
+        } else {
+            let row = end_row + i;
+            if row < GRID_ROWS {
+                rows_to_check.push(row);
+            }
+        }
+    }
+
+    for row in rows_to_check {
+        for offset in 0..GRID_COLS {
+            let left = center_col as i32 - offset as i32;
+            let right = center_col as i32 + offset as i32;
+
+            if left >= 0 {
+                let col = left as usize;
+                if grid.is_walkable(col, row) {
+                    return (col, row);
+                }
+            }
+
+            if right < GRID_COLS as i32 {
+                let col = right as usize;
+                if grid.is_walkable(col, row) {
+                    return (col, row);
+                }
+            }
+        }
+    }
+
+    (preferred_col.min(GRID_COLS - 1), end_row)
+}
+
+/// Calcule un chemin intelligent qui passe par le pont le plus proche si nécessaire
+fn find_smart_path(grid: &ArenaGrid, start: (usize, usize), goal: (usize, usize), side: Side) -> Vec<(usize, usize)> {
+    let (start_col, start_row) = start;
+    let (goal_col, goal_row) = goal;
+
+    // Vérifier si on doit traverser la rivière
+    let needs_bridge = match side {
+        Side::Player => start_row < RIVER_ROW && goal_row > RIVER_ROW,
+        Side::Enemy => start_row > RIVER_ROW && goal_row < RIVER_ROW,
+    };
+
+    if !needs_bridge {
+        // Pas besoin de pont, chemin direct
+        return grid.find_path(start, goal);
+    }
+
+    // Trouver le pont le plus proche
+    let bridge_left_center = (BRIDGE_LEFT_COL_START + BRIDGE_LEFT_COL_END) / 2;
+    let bridge_right_center = (BRIDGE_RIGHT_COL_START + BRIDGE_RIGHT_COL_END) / 2;
+
+    let dist_to_left = (start_col as i32 - bridge_left_center as i32).abs();
+    let dist_to_right = (start_col as i32 - bridge_right_center as i32).abs();
+
+    let bridge_col = if dist_to_left <= dist_to_right {
+        bridge_left_center
+    } else {
+        bridge_right_center
+    };
+
+    // Point d'entrée du pont (côté départ)
+    let bridge_entry_row = match side {
+        Side::Player => RIVER_ROW - 2,  // Juste avant la rivière
+        Side::Enemy => RIVER_ROW + 2,   // Juste après la rivière
+    };
+
+    // Point de sortie du pont (côté arrivée)
+    let bridge_exit_row = match side {
+        Side::Player => RIVER_ROW + 2,  // Juste après la rivière
+        Side::Enemy => RIVER_ROW - 2,   // Juste avant la rivière
+    };
+
+    // Chemin en 3 parties: start -> entrée pont -> sortie pont -> goal
+    let mut full_path = Vec::new();
+
+    // Partie 1: Du départ à l'entrée du pont
+    let path_to_bridge = grid.find_path(start, (bridge_col, bridge_entry_row));
+    for point in path_to_bridge.iter() {
+        if full_path.last() != Some(point) {
+            full_path.push(*point);
+        }
+    }
+
+    // Partie 2: Traverser le pont
+    let path_through_bridge = grid.find_path((bridge_col, bridge_entry_row), (bridge_col, bridge_exit_row));
+    for point in path_through_bridge.iter().skip(1) {
+        if full_path.last() != Some(point) {
+            full_path.push(*point);
+        }
+    }
+
+    // Partie 3: De la sortie du pont à la destination
+    let path_to_goal = grid.find_path((bridge_col, bridge_exit_row), goal);
+    for point in path_to_goal.iter().skip(1) {
+        if full_path.last() != Some(point) {
+            full_path.push(*point);
+        }
+    }
+
+    if full_path.is_empty() {
+        return grid.find_path(start, goal);
+    }
+
+    full_path
+}
+
+fn find_nearest_walkable(grid: &ArenaGrid, start_col: usize, start_row: usize) -> Option<(usize, usize)> {
+    let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+    let mut visited = vec![vec![false; GRID_COLS]; GRID_ROWS];
+
+    queue.push_back((start_col as i32, start_row as i32));
+
+    while let Some((c, r)) = queue.pop_front() {
+        if c < 0 || r < 0 || c >= GRID_COLS as i32 || r >= GRID_ROWS as i32 {
+            continue;
+        }
+        if visited[r as usize][c as usize] {
+            continue;
+        }
+        visited[r as usize][c as usize] = true;
+
+        let col = c as usize;
+        let row = r as usize;
+
+        if grid.is_walkable(col, row) {
+            return Some((col, row));
+        }
+
+        queue.push_back((c, r + 1));
+        queue.push_back((c, r - 1));
+        queue.push_back((c + 1, r));
+        queue.push_back((c - 1, r));
+    }
+
+    None
+}
+
 #[derive(Component)]
 pub struct ArenaScreen;
 
@@ -489,6 +665,9 @@ struct TroopMovement {
     direction: Vec2,
     path: Vec<(usize, usize)>,  // Chemin calculé par pathfinding
     current_path_index: usize,   // Index actuel dans le chemin
+    last_repath: f32,
+    stuck_time: f32,
+    last_pos: Vec2,
 }
 
 /// Composant pour le timer d'attaque
@@ -557,6 +736,8 @@ pub struct Tower {
     pub tower_type: TowerType,
     pub health: f32,
     pub max_health: f32,
+    pub grid_col: usize,
+    pub grid_row: usize,
 }
 
 /// Marker pour la barre de vie de la tour
@@ -575,7 +756,7 @@ pub enum TargetPreference {
     GroundAir,   // Les deux
     Buildings,   // Cible les bâtiments en priorité
 }
-
+/*
 // Card data structure
 struct CardData {
     id: usize,
@@ -614,12 +795,14 @@ impl CardData {
         ]
     }
 }
+*/
 
 // Event for card play
 #[derive(Event)]
 struct PlayCardEvent {
     card_id: usize,
     position: Vec2,
+    side: Side,  // Côté qui pose la carte (Player ou Enemy)
 }
 
 // Event for damage display
@@ -627,6 +810,106 @@ struct PlayCardEvent {
 struct DamageEvent {
     position: Vec2,
     damage: f32,
+}
+
+struct ResolvedCardStats {
+    troop_id: String,
+    elixir_cost: f32,
+    health: f32,
+    damage: f32,
+    range: f32,
+    attack_speed: f32,
+    movement_speed: f32,
+}
+
+fn resolve_troop_id_from_card(card: &Card) -> Option<String> {
+    let label = card.label.to_lowercase();
+    if label.contains("soldat") || label.contains("soldier") {
+        return Some("soldier".to_string());
+    }
+    if label.contains("chien") || label.contains("dog") {
+        return Some("dog".to_string());
+    }
+
+    if let Some(path) = &card.icon_path {
+        let path_lc = path.to_lowercase();
+        if path_lc.contains("soldat") || path_lc.contains("soldier") {
+            return Some("soldier".to_string());
+        }
+        if path_lc.contains("chien") || path_lc.contains("dog") {
+            return Some("dog".to_string());
+        }
+    }
+
+    None
+}
+
+fn fallback_card_stats(card_id: usize) -> ResolvedCardStats {
+    let cards = CardData::get_test_cards();
+    let fallback = cards.get(card_id);
+    let troop_id = fallback
+        .map(|c| c.troop_id.clone())
+        .unwrap_or_else(|| "soldier".to_string());
+    let elixir_cost = fallback.map(|c| c.cost).unwrap_or(1.0);
+
+    ResolvedCardStats {
+        troop_id,
+        elixir_cost,
+        health: DEFAULT_TROOP_HEALTH,
+        damage: DEFAULT_TROOP_DAMAGE,
+        range: DEFAULT_TROOP_RANGE,
+        attack_speed: DEFAULT_TROOP_ATTACK_SPEED,
+        movement_speed: DEFAULT_TROOP_MOVEMENT_SPEED,
+    }
+}
+
+fn resolve_card_stats(card_id: usize, game_data: &GameData) -> ResolvedCardStats {
+    if game_data.is_loaded() {
+        if let Some(card) = game_data.cache().get_card(card_id as i64) {
+            return build_stats_from_card(card, card_id);
+        }
+
+        if let Some(fallback) = CardData::get_test_cards().get(card_id) {
+            let wanted = fallback.name.to_lowercase();
+            if let Some(card) = game_data
+                .cache()
+                .get_all_cards()
+                .iter()
+                .find(|c| c.label.to_lowercase() == wanted)
+            {
+                return build_stats_from_card(card, card_id);
+            }
+        }
+    }
+
+    fallback_card_stats(card_id)
+}
+
+fn build_stats_from_card(card: &Card, card_id: usize) -> ResolvedCardStats {
+    let level = card.level.max(1) as f32;
+    let scale = 1.0 + 0.1 * (level - 1.0);
+
+    let base_health = card.health.unwrap_or(DEFAULT_TROOP_HEALTH as i32) as f32;
+    let base_damage = card.damage.unwrap_or(DEFAULT_TROOP_DAMAGE as i32) as f32;
+    let base_range = card.range.unwrap_or(DEFAULT_TROOP_RANGE);
+    let base_attack_speed = card.attack_speed.unwrap_or(DEFAULT_TROOP_ATTACK_SPEED).max(MIN_ATTACK_SPEED);
+    let base_movement_speed = card
+        .movement_speed
+        .unwrap_or(DEFAULT_TROOP_MOVEMENT_SPEED / MOVEMENT_SPEED_SCALE)
+        * MOVEMENT_SPEED_SCALE;
+
+    let troop_id = resolve_troop_id_from_card(card)
+        .unwrap_or_else(|| fallback_card_stats(card_id).troop_id);
+
+    ResolvedCardStats {
+        troop_id,
+        elixir_cost: card.elixir_cost as f32,
+        health: base_health * scale,
+        damage: base_damage * scale,
+        range: base_range,
+        attack_speed: base_attack_speed,
+        movement_speed: base_movement_speed,
+    }
 }
 
 /* ===================== Resources ===================== */
@@ -641,18 +924,65 @@ struct QuitConfirmationOpen(bool);
 #[derive(Resource, Default)]
 pub struct CurrentGameId(pub Option<i64>);
 
+#[derive(Resource, Default)]
+struct TowerState {
+    player_alive: usize,
+    enemy_alive: usize,
+    // Track destroyed enemy towers to extend deployment zone
+    enemy_left_destroyed: bool,
+    enemy_right_destroyed: bool,
+    player_left_destroyed: bool,
+    player_right_destroyed: bool,
+}
+
+/// Marker for the score display UI
+#[derive(Component)]
+struct ScoreDisplay;
+
+#[derive(Resource)]
+struct BaseScore {
+    player: u32,
+    enemy: u32,
+    limit: u32,
+}
+
+impl Default for BaseScore {
+    fn default() -> Self {
+        Self { player: 0, enemy: 0, limit: 5 }
+    }
+}
+
+/// System to update the score display text when score changes
+fn update_score_display_system(
+    base_score: Res<BaseScore>,
+    mut query: Query<&mut Text, With<ScoreDisplay>>,
+) {
+    if base_score.is_changed() {
+        for mut text in query.iter_mut() {
+            text.0 = format!("Vous: {}/{} | Ennemi: {}/{}",
+                base_score.player, base_score.limit,
+                base_score.enemy, base_score.limit);
+        }
+    }
+}
+
+/* ===================== Plugin ===================== */
+
 impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GamePaused>()
             .init_resource::<QuitConfirmationOpen>()
             .init_resource::<DragState>()
-            .init_resource::<CurrentGameId>() // Ajouter cette resource
+            .init_resource::<CurrentGameId>() // store current game id for abandon/pause calls
+            .init_resource::<TowerState>()
+            .init_resource::<BaseScore>()
             .add_event::<PlayCardEvent>()
             .add_event::<DamageEvent>()
             .add_systems(OnEnter(AppState::Arena), (
                 setup_camera,
                 setup_arena,
                 setup_deck_ui,
+                bind_overlays_to_cards,
                 setup_elixir_bar,
                 create_new_game, // Nouveau système pour créer une partie
             ))
@@ -665,9 +995,16 @@ impl Plugin for ArenaPlugin {
                     elixir_regen_system,
                     handle_card_drag,
                     spawn_troop_system,
+                    clear_invalid_targets_system,
                     troop_movement_system,
                     update_health_bars_system,
                     update_tower_health_bars_system,
+                    deck_cooldown_system,
+                ).run_if(in_state(AppState::Arena))
+            )
+            .add_systems(
+                Update,
+                (
                     troop_animation_system,
                     troop_targeting_system,
                     troop_attack_system,
@@ -676,6 +1013,8 @@ impl Plugin for ArenaPlugin {
                     handle_deaths_system,
                     handle_tower_deaths_system,
                     process_death_timer_system,
+                    process_tower_death_timer_system,
+                    update_score_display_system,
                 ).run_if(in_state(AppState::Arena))
             )
             .add_systems(OnExit(AppState::Arena), cleanup_arena);
@@ -740,7 +1079,45 @@ fn setup_arena(
      ));
 
      // --- Spawner les tours ---
-    spawn_towers(&mut commands, &arena_grid);
+    spawn_towers(&mut commands, &arena_grid, &asset_server);
+    commands.insert_resource(TowerState {
+        player_alive: 2,
+        enemy_alive: 2,
+        enemy_left_destroyed: false,
+        enemy_right_destroyed: false,
+        player_left_destroyed: false,
+        player_right_destroyed: false,
+    });
+    commands.insert_resource(BaseScore {
+        player: 0,
+        enemy: 0,
+        limit: 5,
+    });
+
+    // Score display en bas à gauche
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(10.0),
+            bottom: Val::Px(250.0),
+            padding: UiRect::all(Val::Px(8.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        ArenaScreen,
+    )).with_children(|parent| {
+        parent.spawn((
+            Text::new("Score: 0/5"),
+            TextFont {
+                font: font.clone(),
+                font_size: 16.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            ScoreDisplay,
+        ));
+    });
 
      // Musique de combat en boucle
      let music_handle = asset_server.load("sounds/music_battle.mp3");
@@ -1144,27 +1521,32 @@ enum TowerPosition {
     Right,
 }
 
-fn spawn_towers(commands: &mut Commands, grid: &ArenaGrid) {
+fn tower_sprite_size(grid: &ArenaGrid) -> f32 {
+    let base = grid.cell_width.max(grid.cell_height) * 24.0;
+    base.clamp(60.0, 120.0)
+}
+
+fn spawn_towers(commands: &mut Commands, grid: &ArenaGrid, asset_server: &Res<AssetServer>) {
     // Tours du joueur (bleu) - seulement 2 tours princesses
     spawn_single_tower(
-        commands, grid,
+        commands, grid, asset_server,
         PLAYER_LEFT_TOWER_COL, PLAYER_LEFT_TOWER_ROW,
         Side::Player, TowerType::Princess, TowerPosition::Left,
     );
     spawn_single_tower(
-        commands, grid,
+        commands, grid, asset_server,
         PLAYER_RIGHT_TOWER_COL, PLAYER_RIGHT_TOWER_ROW,
         Side::Player, TowerType::Princess, TowerPosition::Right,
     );
 
     // Tours de l'ennemi (rouge) - seulement 2 tours princesses
     spawn_single_tower(
-        commands, grid,
+        commands, grid, asset_server,
         ENEMY_LEFT_TOWER_COL, ENEMY_LEFT_TOWER_ROW,
         Side::Enemy, TowerType::Princess, TowerPosition::Left,
     );
     spawn_single_tower(
-        commands, grid,
+        commands, grid, asset_server,
         ENEMY_RIGHT_TOWER_COL, ENEMY_RIGHT_TOWER_ROW,
         Side::Enemy, TowerType::Princess, TowerPosition::Right,
     );
@@ -1173,6 +1555,7 @@ fn spawn_towers(commands: &mut Commands, grid: &ArenaGrid) {
 fn spawn_single_tower(
     commands: &mut Commands,
     grid: &ArenaGrid,
+    asset_server: &Res<AssetServer>,
     col: usize,
     row: usize,
     side: Side,
@@ -1183,35 +1566,35 @@ fn spawn_single_tower(
 
     // Appliquer l'offset X selon la position (gauche/droite)
     let offset_x = match position {
-        TowerPosition::Left => TOWER_LEFT_OFFSET_X,
-        TowerPosition::Right => TOWER_RIGHT_OFFSET_X,
+        TowerPosition::Left => -grid.cell_width * 0.8,
+        TowerPosition::Right => grid.cell_width * 0.8,
     };
     pos.x += offset_x;
 
     // Appliquer l'offset Y selon le côté (joueur/ennemi)
     match side {
         Side::Player => {
-            pos.y += TOWER_OFFSET_Y;
+            pos.y += grid.cell_height * 0.8;
         }
         Side::Enemy => {
-            pos.y -= TOWER_OFFSET_Y;
+            pos.y -= grid.cell_height * 0.8;
         }
     }
 
-    // Couleur selon le côté
-    let tower_color = match side {
-        Side::Player => Color::srgba(0.2, 0.4, 0.9, 1.0),  // Bleu
-        Side::Enemy => Color::srgba(0.9, 0.2, 0.2, 1.0),   // Rouge
+    let tower_image = match side {
+        Side::Player => asset_server.load("images/towers/blue_tower.png"),
+        Side::Enemy => asset_server.load("images/towers/red_tower.png"),
     };
 
-    // Taille fixe pour toutes les tours (princesses uniquement)
-    let size = TOWER_SIZE;
+    // Taille des tours adaptée à la grille
+    let size = tower_sprite_size(grid);
     let health = TOWER_HEALTH;
 
     commands.spawn((
         Sprite {
-            color: tower_color,
+            image: tower_image,
             custom_size: Some(Vec2::new(size, size)),
+            color: Color::WHITE,
             ..Default::default()
         },
         Transform::from_xyz(pos.x, pos.y, 5.0),
@@ -1220,6 +1603,8 @@ fn spawn_single_tower(
             tower_type,
             health,
             max_health: health,
+            grid_col: col,
+            grid_row: row,
         },
         ArenaScreen,
     ))
@@ -1282,10 +1667,45 @@ fn update_tower_health_bars_system(
 /// Gère la destruction des tours
 fn handle_tower_deaths_system(
     mut commands: Commands,
+    mut tower_state: ResMut<TowerState>,
+    mut grid: ResMut<ArenaGrid>,
+    mut troop_query: Query<(&mut TroopMovement, &mut CurrentTarget), Without<DeathTimer>>,
     query: Query<(Entity, &Tower), Without<DeathTimer>>,
 ) {
     for (entity, tower) in query.iter() {
         if tower.health <= 0.0 {
+            grid.clear_tower_area(tower.grid_col, tower.grid_row);
+
+            match tower.side {
+                Side::Player => {
+                    if tower_state.player_alive > 0 {
+                        tower_state.player_alive -= 1;
+                    }
+                    // Track which player tower was destroyed
+                    if tower.grid_col == PLAYER_LEFT_TOWER_COL && tower.grid_row == PLAYER_LEFT_TOWER_ROW {
+                        tower_state.player_left_destroyed = true;
+                    } else if tower.grid_col == PLAYER_RIGHT_TOWER_COL && tower.grid_row == PLAYER_RIGHT_TOWER_ROW {
+                        tower_state.player_right_destroyed = true;
+                    }
+                }
+                Side::Enemy => {
+                    if tower_state.enemy_alive > 0 {
+                        tower_state.enemy_alive -= 1;
+                    }
+                    // Track which enemy tower was destroyed - this extends player deployment zone
+                    if tower.grid_col == ENEMY_LEFT_TOWER_COL && tower.grid_row == ENEMY_LEFT_TOWER_ROW {
+                        tower_state.enemy_left_destroyed = true;
+                    } else if tower.grid_col == ENEMY_RIGHT_TOWER_COL && tower.grid_row == ENEMY_RIGHT_TOWER_ROW {
+                        tower_state.enemy_right_destroyed = true;
+                    }
+                }
+            }
+
+            for (mut movement, mut target) in troop_query.iter_mut() {
+                movement.path.clear();
+                movement.current_path_index = 0;
+                target.0 = None;
+            }
             commands.entity(entity).insert(DeathTimer(Timer::from_seconds(0.8, TimerMode::Once)));
         }
     }
@@ -1294,12 +1714,14 @@ fn handle_tower_deaths_system(
 /* ===================== Targeting & Attack Systems ===================== */
 
 /// Système de ciblage des troupes
-/// Priorité : 1. Autres troupes ennemies à portée 2. Tours ennemies
+/// Priorité : 1. Troupe ennemie la plus proche à portée 2. Tour ennemie la plus proche à portée
+/// Si rien à portée, on laisse la troupe avancer (current_target = None)
 fn troop_targeting_system(
     mut troop_query: Query<(Entity, &Troop, &Transform, &mut CurrentTarget), Without<DeathTimer>>,
     enemy_troops_query: Query<(Entity, &Troop, &Transform), Without<DeathTimer>>,
     tower_query: Query<(Entity, &Tower, &Transform), Without<DeathTimer>>,
     paused: Res<GamePaused>,
+    grid: Res<ArenaGrid>,
 ) {
     if paused.0 {
         return;
@@ -1307,68 +1729,160 @@ fn troop_targeting_system(
 
     for (troop_entity, troop, transform, mut current_target) in troop_query.iter_mut() {
         let troop_pos = Vec2::new(transform.translation.x, transform.translation.y);
-        let attack_range = troop.range * 10.0; // Convertir en pixels
+        let attack_range = troop.range * grid.cell_width.max(grid.cell_height);
 
-        // Priorité 1: Chercher les troupes ennemies à portée
-        let mut best_troop_target: Option<(Entity, f32)> = None;
+        // Chercher toutes les cibles potentielles et calculer leurs distances
+        let mut troop_targets: Vec<(Entity, f32)> = Vec::new();
+        let mut tower_targets: Vec<(Entity, f32)> = Vec::new();
 
+        // Collecter toutes les troupes ennemies avec leur distance
         for (enemy_entity, enemy_troop, enemy_transform) in enemy_troops_query.iter() {
-            // Ne pas se cibler soi-même et cibler uniquement les ennemis
             if enemy_entity == troop_entity || enemy_troop.side == troop.side {
                 continue;
             }
 
             let enemy_pos = Vec2::new(enemy_transform.translation.x, enemy_transform.translation.y);
             let distance = (troop_pos - enemy_pos).length();
-
-            // Trouver la troupe ennemie la plus proche à portée
-            if distance <= attack_range {
-                match best_troop_target {
-                    None => best_troop_target = Some((enemy_entity, distance)),
-                    Some((_, best_dist)) if distance < best_dist => {
-                        best_troop_target = Some((enemy_entity, distance));
-                    }
-                    _ => {}
-                }
-            }
+            troop_targets.push((enemy_entity, distance));
         }
 
-        // Si troupe ennemie trouvée, la cibler
-        if let Some((target_entity, _)) = best_troop_target {
-            current_target.0 = Some(target_entity);
-            continue;
-        }
-
-        // Priorité 2: Chercher les tours ennemies à portée
-        let mut best_tower_target: Option<(Entity, f32)> = None;
-
+        // Collecter toutes les tours ennemies avec leur distance
         for (tower_entity, tower, tower_transform) in tower_query.iter() {
-            // Cibler uniquement les tours ennemies
             if tower.side == troop.side {
                 continue;
             }
 
             let tower_pos = Vec2::new(tower_transform.translation.x, tower_transform.translation.y);
             let distance = (troop_pos - tower_pos).length();
-
-            // Trouver la tour ennemie la plus proche à portée
-            if distance <= attack_range {
-                match best_tower_target {
-                    None => best_tower_target = Some((tower_entity, distance)),
-                    Some((_, best_dist)) if distance < best_dist => {
-                        best_tower_target = Some((tower_entity, distance));
-                    }
-                    _ => {}
-                }
-            }
+            tower_targets.push((tower_entity, distance));
         }
 
-        // Si tour ennemie trouvée, la cibler
-        if let Some((target_entity, _)) = best_tower_target {
-            current_target.0 = Some(target_entity);
-        } else {
-            // Pas de cible à portée
-            current_target.0 = None;
+        // Trier par distance
+        troop_targets.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        tower_targets.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+        // Priorité selon TargetPreference
+        let new_target = match troop.target_preference {
+            TargetPreference::Buildings => {
+                // Cibler les tours en priorité si à portée
+                if let Some((tower_entity, dist)) = tower_targets.first() {
+                    if *dist <= attack_range {
+                        Some(*tower_entity)
+                    } else if let Some((troop_entity, troop_dist)) = troop_targets.first() {
+                        // Sinon, cibler une troupe si à portée
+                        if *troop_dist <= attack_range {
+                            Some(*troop_entity)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else if let Some((troop_entity, dist)) = troop_targets.first() {
+                    if *dist <= attack_range {
+                        Some(*troop_entity)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => {
+                // Par défaut: cibler la cible la plus proche (troupe ou tour) à portée
+                let closest_troop = troop_targets.first().filter(|(_, d)| *d <= attack_range);
+                let closest_tower = tower_targets.first().filter(|(_, d)| *d <= attack_range);
+
+                match (closest_troop, closest_tower) {
+                    (Some((te, td)), Some((twe, twd))) => {
+                        // Prendre la plus proche entre troupe et tour
+                        if *td <= *twd {
+                            Some(*te)
+                        } else {
+                            Some(*twe)
+                        }
+                    }
+                    (Some((te, _)), None) => Some(*te),
+                    (None, Some((twe, _))) => Some(*twe),
+                    (None, None) => None,
+                }
+            }
+        };
+
+        current_target.0 = new_target;
+        // Trier par distance
+        troop_targets.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        tower_targets.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+        // Priorité selon TargetPreference
+        let new_target = match troop.target_preference {
+            TargetPreference::Buildings => {
+                // Cibler les tours en priorité si à portée
+                if let Some((tower_entity, dist)) = tower_targets.first() {
+                    if *dist <= attack_range {
+                        Some(*tower_entity)
+                    } else if let Some((troop_entity, troop_dist)) = troop_targets.first() {
+                        // Sinon, cibler une troupe si à portée
+                        if *troop_dist <= attack_range {
+                            Some(*troop_entity)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else if let Some((troop_entity, dist)) = troop_targets.first() {
+                    if *dist <= attack_range {
+                        Some(*troop_entity)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => {
+                // Par défaut: cibler la cible la plus proche (troupe ou tour) à portée
+                let closest_troop = troop_targets.first().filter(|(_, d)| *d <= attack_range);
+                let closest_tower = tower_targets.first().filter(|(_, d)| *d <= attack_range);
+
+                match (closest_troop, closest_tower) {
+                    (Some((te, td)), Some((twe, twd))) => {
+                        // Prendre la plus proche entre troupe et tour
+                        if *td <= *twd {
+                            Some(*te)
+                        } else {
+                            Some(*twe)
+                        }
+                    }
+                    (Some((te, _)), None) => Some(*te),
+                    (None, Some((twe, _))) => Some(*twe),
+                    (None, None) => None,
+                }
+            }
+        };
+
+        current_target.0 = new_target;
+    }
+}
+
+/// Nettoie les cibles invalides (entités détruites ou en DeathTimer)
+fn clear_invalid_targets_system(
+    mut troop_query: Query<&mut CurrentTarget, Without<DeathTimer>>,
+    live_troops: Query<(), (With<Troop>, Without<DeathTimer>)>,
+    live_towers: Query<(), (With<Tower>, Without<DeathTimer>)>,
+    paused: Res<GamePaused>,
+) {
+    if paused.0 {
+        return;
+    }
+
+    for mut current_target in troop_query.iter_mut() {
+        if let Some(target) = current_target.0 {
+            let is_live = live_troops.get(target).is_ok() || live_towers.get(target).is_ok();
+            if !is_live {
+                current_target.0 = None;
+            }
         }
     }
 }
@@ -1451,11 +1965,13 @@ fn handle_card_drag(
     camera_query: Query<(&Camera, &GlobalTransform)>,
     asset_server: Res<AssetServer>,
     grid: Res<ArenaGrid>,
+    game_data: Res<GameData>,
     mut event_writer: EventWriter<PlayCardEvent>,
     preview_query: Query<Entity, With<CardDragPreview>>,
     mut preview_transform_query: Query<&mut Transform, With<CardDragPreview>>,
     mouse_button: Res<ButtonInput<MouseButton>>,
     paused: Res<GamePaused>,
+    tower_state: Res<TowerState>,
 ) {
     if paused.0 {
         return;
@@ -1485,9 +2001,8 @@ fn handle_card_drag(
 
             // Show or update preview
             if drag_state.preview_entity.is_none() {
-                let cards = CardData::get_test_cards();
-                let card_data = &cards[drag_state.card_id];
-                let troop_id = card_data.troop_id.as_str();
+                let resolved = resolve_card_stats(drag_state.card_id, &game_data);
+                let troop_id = resolved.troop_id.as_str();
 
                 let preview = commands
                     .spawn((
@@ -1519,17 +2034,21 @@ fn handle_card_drag(
                 .viewport_to_world_2d(camera_transform, cursor_pos)
                 .unwrap_or(Vec2::ZERO);
 
-            // Check if position is inside the grid AND in player zone (upper half)
+            // Check if position is inside the grid AND in player zone
             if let Some((col, row)) = grid.screen_to_grid(world_pos) {
-                // Only allow placement in player zone (upper half of grid)
-                if row < grid.cells.len() / 2 {
+                // Vérifier si la position est dans la zone de déploiement valide
+                if is_valid_deployment_zone(&grid, col, row, Side::Player, &tower_state) {
                     // Vérifier si on est sur une tour et trouver la position optimale
                     let spawn_pos = find_optimal_spawn_position(&grid, col, row);
                     let snapped_pos = grid.grid_to_screen(spawn_pos.0, spawn_pos.1);
                     event_writer.send(PlayCardEvent {
                         card_id: drag_state.card_id,
                         position: snapped_pos,
+                        side: Side::Player,
                     });
+
+                    // Spawn une troupe ennemie aléatoire en réponse
+                    spawn_enemy_troop(&grid, &mut event_writer);
                 }
             }
         }
@@ -1546,6 +2065,57 @@ fn handle_card_drag(
     }
 }
 
+/// Vérifie si une position est dans la zone de déploiement valide
+fn is_valid_deployment_zone(grid: &ArenaGrid, col: usize, row: usize, side: Side, tower_state: &TowerState) -> bool {
+    match side {
+        Side::Player => {
+            // Zone de base: moitié haute (row < 44)
+            let base_zone = row < GRID_ROWS / 2;
+
+            // Zone étendue si une tour ennemie est détruite
+            let extended_zone = if tower_state.enemy_left_destroyed || tower_state.enemy_right_destroyed {
+                // Peut déployer jusqu'à la ligne des tours ennemies (environ row 67)
+                row < ENEMY_LEFT_TOWER_ROW + 5
+            } else {
+                false
+            };
+
+            base_zone || extended_zone
+        }
+        Side::Enemy => {
+            // Zone de base: moitié basse (row >= 44)
+            let base_zone = row >= GRID_ROWS / 2;
+
+            // Zone étendue si une tour du joueur est détruite
+            let extended_zone = if tower_state.player_left_destroyed || tower_state.player_right_destroyed {
+                row > PLAYER_LEFT_TOWER_ROW - 5
+            } else {
+                false
+            };
+
+            base_zone || extended_zone
+        }
+    }
+}
+
+/// Spawne une troupe ennemie aléatoire
+fn spawn_enemy_troop(grid: &ArenaGrid, event_writer: &mut EventWriter<PlayCardEvent>) {
+    // Choisir aléatoirement entre soldat (id=1) et chien (id=0)
+    let card_id = if fastrand::bool() { 0 } else { 1 };
+
+    // Choisir une position de spawn dans la zone ennemie (bas de la carte)
+    let spawn_col = fastrand::usize(5..GRID_COLS - 5);
+    let spawn_row = GRID_ROWS - 10 + fastrand::usize(0..5);  // Près du bas
+
+    let spawn_pos = grid.grid_to_screen(spawn_col, spawn_row);
+
+    event_writer.send(PlayCardEvent {
+        card_id,
+        position: spawn_pos,
+        side: Side::Enemy,
+    });
+}
+
 /// Trouve la position optimale de spawn si le curseur est sur une tour ou obstacle
 fn find_optimal_spawn_position(grid: &ArenaGrid, col: usize, row: usize) -> (usize, usize) {
     // Si la position est libre, l'utiliser directement
@@ -1556,41 +2126,49 @@ fn find_optimal_spawn_position(grid: &ArenaGrid, col: usize, row: usize) -> (usi
     }
 
     // Si on est sur une tour ou obstacle, chercher la meilleure position adjacente
-    // Priorité: devant la tour (vers l'ennemi = vers le bas pour le joueur), puis côtés
-    let offsets: [(i32, i32); 8] = [
-        (0, 1),   // Devant (vers le bas - direction de l'ennemi)
-        (0, 2),   // Plus loin devant
-        (-1, 1),  // Côté gauche-devant
-        (1, 1),   // Côté droit-devant
-        (-1, 0),  // Côté gauche
-        (1, 0),   // Côté droit
-        (0, -1),  // Derrière
-        (-2, 0),  // Plus loin côté gauche
-    ];
+    let mut candidates: Vec<(usize, usize, i32)> = Vec::new();
+    let mut queue: VecDeque<(i32, i32, i32)> = VecDeque::new();
+    let mut visited = vec![vec![false; GRID_COLS]; GRID_ROWS];
+    let half_rows = GRID_ROWS as i32 / 2;
 
-    for (dx, dy) in offsets {
-        let new_col = col as i32 + dx;
-        let new_row = row as i32 + dy;
+    queue.push_back((col as i32, row as i32, 0));
 
-        if new_col < 0 || new_row < 0
-            || new_col >= GRID_COLS as i32
-            || new_row >= GRID_ROWS as i32 {
+    while let Some((c, r, dist)) = queue.pop_front() {
+        if c < 0 || r < 0 || c >= GRID_COLS as i32 || r >= GRID_ROWS as i32 {
+            continue;
+        }
+        if visited[r as usize][c as usize] {
+            continue;
+        }
+        visited[r as usize][c as usize] = true;
+
+        // Zone joueur uniquement
+        if r >= half_rows {
             continue;
         }
 
-        let new_col = new_col as usize;
-        let new_row = new_row as usize;
-
-        // Vérifier que c'est dans la zone joueur (moitié haute)
-        if new_row >= GRID_ROWS / 2 {
-            continue;
-        }
-
-        if let Some(cell) = grid.get_cell(new_col, new_row) {
+        if let Some(cell) = grid.get_cell(c as usize, r as usize) {
             if matches!(cell.content, CellContent::Empty | CellContent::Path | CellContent::SpawnPoint) {
-                return (new_col, new_row);
+                // Score: favorise devant (vers le bas) puis distance
+                let forward_bias = (r - row as i32).max(0) * 5;
+                let score = forward_bias - dist;
+                candidates.push((c as usize, r as usize, score));
+                if dist >= 3 {
+                    break;
+                }
             }
         }
+
+        if dist < 4 {
+            queue.push_back((c, r + 1, dist + 1));
+            queue.push_back((c - 1, r, dist + 1));
+            queue.push_back((c + 1, r, dist + 1));
+            queue.push_back((c, r - 1, dist + 1));
+        }
+    }
+
+    if let Some((best_col, best_row, _)) = candidates.into_iter().max_by_key(|c| c.2) {
+        return (best_col, best_row);
     }
 
     // Fallback: retourner la position originale
@@ -1605,26 +2183,25 @@ fn spawn_troop_system(
     asset_server: Res<AssetServer>,
     mut elixir_query: Query<&mut crate::components::elixir::ElixirBar>,
     grid: Res<ArenaGrid>,
+    game_data: Res<GameData>,
 ) {
-    let cards = CardData::get_test_cards();
-
     for event in event_reader.read() {
-        let card_data = &cards[event.card_id];
+        let resolved = resolve_card_stats(event.card_id, &game_data);
 
         // Check if player has enough elixir
         if let Ok(mut elixir) = elixir_query.get_single_mut() {
-            if elixir.current < card_data.cost {
+            if elixir.current < resolved.elixir_cost {
                 // Not enough elixir, skip this card
                 continue;
             }
             // Consume elixir
-            elixir.current -= card_data.cost;
+            elixir.current -= resolved.elixir_cost;
         } else {
             // No elixir bar found, skip
             continue;
         }
 
-        let troop_id = card_data.troop_id.as_str();
+        let troop_id = resolved.troop_id.as_str();
 
         let total_frames = match troop_id {
             "soldier" => 32,
@@ -1632,17 +2209,8 @@ fn spawn_troop_system(
             _ => 18,
         };
 
-        // Déterminer le côté de la troupe en fonction de la position de spawn
-        // Si spawn dans la moitié haute (row < 44), c'est le joueur
-        let side = if let Some((_, row)) = grid.screen_to_grid(event.position) {
-            if row < GRID_ROWS / 2 {
-                Side::Player  // Joueur en haut, va vers le bas
-            } else {
-                Side::Enemy   // Ennemi en bas, va vers le haut
-            }
-        } else {
-            Side::Player
-        };
+        // Utiliser le côté spécifié dans l'event
+        let side = event.side;
 
         // Charger les frames pour walk_front (vers le bas) et walk_back (vers le haut)
         let mut frames_front = Vec::new();
@@ -1672,12 +2240,11 @@ fn spawn_troop_system(
             Side::Enemy => Color::srgba(0.9, 0.3, 0.3, 1.0),   // Rouge
         };
 
-        // Stats de base (à remplacer par les vraies stats de la BDD)
-        let (health, damage, range, attack_speed, movement_speed) = match troop_id {
-            "soldier" => (720.0, 218.0, 6.0, 1.0, 50.0),
-            "dog" => (300.0, 100.0, 3.0, 1.5, 80.0),
-            _ => (500.0, 150.0, 5.0, 1.0, 50.0),
-        };
+        let health = resolved.health;
+        let damage = resolved.damage;
+        let range = resolved.range;
+        let attack_speed = resolved.attack_speed;
+        let movement_speed = resolved.movement_speed;
 
         commands.spawn((
             Sprite {
@@ -1701,6 +2268,9 @@ fn spawn_troop_system(
                 direction: move_direction,
                 path: Vec::new(),
                 current_path_index: 0,
+                last_repath: 0.0,
+                stuck_time: 0.0,
+                last_pos: event.position,
             },
             TroopAnimation {
                 timer: Timer::from_seconds(0.08, TimerMode::Repeating),
@@ -1743,7 +2313,9 @@ fn spawn_troop_system(
 
 fn troop_movement_system(
     time: Res<Time>,
+    mut commands: Commands,
     mut troop_query: Query<(
+        Entity,
         &Troop,
         &mut TroopMovement,
         &mut Transform,
@@ -1753,27 +2325,46 @@ fn troop_movement_system(
     tower_query: Query<(&Tower, &Transform), Without<Troop>>,
     paused: Res<GamePaused>,
     grid: Res<ArenaGrid>,
+    tower_state: Res<TowerState>,
+    mut base_score: ResMut<BaseScore>,
+    mut end_game_data: ResMut<EndGameData>,
+    mut next_state: ResMut<NextState<AppState>>,
 ) {
     if paused.0 {
         return;
     }
 
-    for (troop, mut movement, mut transform, mut animation, current_target) in troop_query.iter_mut() {
-        // Si la troupe a une cible et est à portée, ne pas bouger
-        if current_target.0.is_some() {
-            // Vérifier si la cible est à portée
-            if let Some(target_entity) = current_target.0 {
-                // Vérifier si c'est une tour
-                if let Ok((_, tower_transform)) = tower_query.get(target_entity) {
-                    let distance = Vec2::new(
-                        transform.translation.x - tower_transform.translation.x,
-                        transform.translation.y - tower_transform.translation.y,
-                    ).length();
+    // Collecter les positions de toutes les troupes AVANT la boucle mutable
+    use std::collections::HashMap;
+    let troop_positions: HashMap<Entity, Vec2> = troop_query
+        .iter()
+        .map(|(e, _, _, t, _, _)| (e, Vec2::new(t.translation.x, t.translation.y)))
+        .collect();
 
-                    if distance <= troop.range * 10.0 {
-                        // À portée, ne pas bouger
-                        continue;
-                    }
+    for (troop_entity, troop, mut movement, mut transform, mut animation, current_target) in troop_query.iter_mut() {
+        movement.last_repath += time.delta_secs();
+
+        // Si la troupe a une cible et est à portée, ne pas bouger
+        if let Some(target_entity) = current_target.0 {
+            let attack_range = troop.range * grid.cell_width.max(grid.cell_height);
+            let my_pos = Vec2::new(transform.translation.x, transform.translation.y);
+
+            // Vérifier si c'est une tour à portée
+            if let Ok((_, tower_transform)) = tower_query.get(target_entity) {
+                let tower_pos = Vec2::new(tower_transform.translation.x, tower_transform.translation.y);
+                let distance = (my_pos - tower_pos).length();
+
+                if distance <= attack_range {
+                    continue; // À portée de la tour, ne pas bouger
+                }
+            }
+
+            // Vérifier si c'est une troupe ennemie à portée (utiliser les positions collectées)
+            if let Some(&enemy_pos) = troop_positions.get(&target_entity) {
+                let distance = (my_pos - enemy_pos).length();
+
+                if distance <= attack_range {
+                    continue; // À portée de la troupe ennemie, ne pas bouger
                 }
             }
         }
@@ -1783,41 +2374,86 @@ fn troop_movement_system(
         // Si pas de chemin ou chemin terminé, calculer un nouveau chemin vers la tour ennemie
         if movement.path.is_empty() || movement.current_path_index >= movement.path.len() {
             if let Some((start_col, start_row)) = grid.screen_to_grid(current_pos) {
-                // Déterminer la tour cible selon le côté
-                let (tower_col, tower_row) = match troop.side {
-                    Side::Player => {
-                        // Joueur cible les tours ennemies (en bas)
-                        // Choisir la tour princesse la plus proche
-                        let left_dist = ((start_col as i32 - ENEMY_LEFT_TOWER_COL as i32).abs()
-                            + (start_row as i32 - ENEMY_LEFT_TOWER_ROW as i32).abs()) as usize;
-                        let right_dist = ((start_col as i32 - ENEMY_RIGHT_TOWER_COL as i32).abs()
-                            + (start_row as i32 - ENEMY_RIGHT_TOWER_ROW as i32).abs()) as usize;
-
-                        if left_dist < right_dist {
-                            (ENEMY_LEFT_TOWER_COL, ENEMY_LEFT_TOWER_ROW)
-                        } else {
-                            (ENEMY_RIGHT_TOWER_COL, ENEMY_RIGHT_TOWER_ROW)
-                        }
-                    }
-                    Side::Enemy => {
-                        // Ennemi cible les tours du joueur (en haut)
-                        let left_dist = ((start_col as i32 - PLAYER_LEFT_TOWER_COL as i32).abs()
-                            + (start_row as i32 - PLAYER_LEFT_TOWER_ROW as i32).abs()) as usize;
-                        let right_dist = ((start_col as i32 - PLAYER_RIGHT_TOWER_COL as i32).abs()
-                            + (start_row as i32 - PLAYER_RIGHT_TOWER_ROW as i32).abs()) as usize;
-
-                        if left_dist < right_dist {
-                            (PLAYER_LEFT_TOWER_COL, PLAYER_LEFT_TOWER_ROW)
-                        } else {
-                            (PLAYER_RIGHT_TOWER_COL, PLAYER_RIGHT_TOWER_ROW)
-                        }
-                    }
+                let (start_col, start_row) = if grid.is_walkable(start_col, start_row) {
+                    (start_col, start_row)
+                } else {
+                    find_nearest_walkable(&grid, start_col, start_row)
+                        .unwrap_or((start_col, start_row))
                 };
 
-                let (target_col, target_row) = grid.find_attack_cell((tower_col, tower_row), troop.side);
+                let enemy_towers_alive = match troop.side {
+                    Side::Player => tower_state.enemy_alive > 0,
+                    Side::Enemy => tower_state.player_alive > 0,
+                };
 
-                movement.path = grid.find_path((start_col, start_row), (target_col, target_row));
-                movement.current_path_index = 0;
+                if !enemy_towers_alive {
+                    let (goal_col, goal_row) = find_end_goal(&grid, troop.side, start_col);
+                    movement.path = find_smart_path(&grid, (start_col, start_row), (goal_col, goal_row), troop.side);
+                    movement.current_path_index = 0;
+                } else {
+                    // Déterminer la tour cible selon le côté (en vérifiant si elle est détruite)
+                    let (tower_col, tower_row) = match troop.side {
+                        Side::Player => {
+                            // Joueur cible les tours ennemies (en bas)
+                            let left_alive = !tower_state.enemy_left_destroyed;
+                            let right_alive = !tower_state.enemy_right_destroyed;
+
+                            let left_dist = ((start_col as i32 - ENEMY_LEFT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - ENEMY_LEFT_TOWER_ROW as i32).abs()) as usize;
+                            let right_dist = ((start_col as i32 - ENEMY_RIGHT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - ENEMY_RIGHT_TOWER_ROW as i32).abs()) as usize;
+
+                            match (left_alive, right_alive) {
+                                (true, true) => {
+                                    if left_dist < right_dist {
+                                        (ENEMY_LEFT_TOWER_COL, ENEMY_LEFT_TOWER_ROW)
+                                    } else {
+                                        (ENEMY_RIGHT_TOWER_COL, ENEMY_RIGHT_TOWER_ROW)
+                                    }
+                                }
+                                (true, false) => (ENEMY_LEFT_TOWER_COL, ENEMY_LEFT_TOWER_ROW),
+                                (false, true) => (ENEMY_RIGHT_TOWER_COL, ENEMY_RIGHT_TOWER_ROW),
+                                (false, false) => {
+                                    // Toutes détruites - aller vers le bout de la map
+                                    let goal = find_end_goal(&grid, troop.side, start_col);
+                                    goal
+                                }
+                            }
+                        }
+                        Side::Enemy => {
+                            // Ennemi cible les tours du joueur (en haut)
+                            let left_alive = !tower_state.player_left_destroyed;
+                            let right_alive = !tower_state.player_right_destroyed;
+
+                            let left_dist = ((start_col as i32 - PLAYER_LEFT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - PLAYER_LEFT_TOWER_ROW as i32).abs()) as usize;
+                            let right_dist = ((start_col as i32 - PLAYER_RIGHT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - PLAYER_RIGHT_TOWER_ROW as i32).abs()) as usize;
+
+                            match (left_alive, right_alive) {
+                                (true, true) => {
+                                    if left_dist < right_dist {
+                                        (PLAYER_LEFT_TOWER_COL, PLAYER_LEFT_TOWER_ROW)
+                                    } else {
+                                        (PLAYER_RIGHT_TOWER_COL, PLAYER_RIGHT_TOWER_ROW)
+                                    }
+                                }
+                                (true, false) => (PLAYER_LEFT_TOWER_COL, PLAYER_LEFT_TOWER_ROW),
+                                (false, true) => (PLAYER_RIGHT_TOWER_COL, PLAYER_RIGHT_TOWER_ROW),
+                                (false, false) => {
+                                    // Toutes détruites - aller vers le bout de la map
+                                    let goal = find_end_goal(&grid, troop.side, start_col);
+                                    goal
+                                }
+                            }
+                        }
+                    };
+
+                    let (target_col, target_row) = grid.find_attack_cell((tower_col, tower_row), troop.side);
+
+                    movement.path = find_smart_path(&grid, (start_col, start_row), (target_col, target_row), troop.side);
+                    movement.current_path_index = 0;
+                }
             }
         }
 
@@ -1825,6 +2461,15 @@ fn troop_movement_system(
         if !movement.path.is_empty() && movement.current_path_index < movement.path.len() {
             let next_waypoint = movement.path[movement.current_path_index];
             let target_pos = grid.grid_to_screen(next_waypoint.0, next_waypoint.1);
+
+            let dist_to_waypoint_now = (target_pos - current_pos).length();
+            let snap_distance = grid.cell_width.min(grid.cell_height) * 0.35;
+            if dist_to_waypoint_now <= snap_distance {
+                transform.translation.x = target_pos.x;
+                transform.translation.y = target_pos.y;
+                movement.current_path_index += 1;
+                continue;
+            }
 
             let direction = (target_pos - current_pos).normalize_or_zero();
             movement.direction = direction;
@@ -1844,10 +2489,20 @@ fn troop_movement_system(
             let new_y = transform.translation.y + direction.y * troop.movement_speed * time.delta_secs();
             let new_pos = Vec2::new(new_x, new_y);
 
+            if let Some((cur_col, cur_row)) = grid.screen_to_grid(current_pos) {
+                if !grid.is_walkable(cur_col, cur_row)
+                    || grid.get_cell(cur_col, cur_row).map(|c| c.content) == Some(CellContent::Tower)
+                {
+                    if let Some((escape_col, escape_row)) = find_nearest_walkable(&grid, cur_col, cur_row) {
+                        movement.path = grid.find_path((escape_col, escape_row), next_waypoint);
+                        movement.current_path_index = 0;
+                    }
+                }
+            }
+
             // Vérifier si on peut se déplacer
             if let Some((new_col, new_row)) = grid.screen_to_grid(new_pos) {
-                if grid.is_walkable(new_col, new_row)
-                    || grid.get_cell(new_col, new_row).map(|c| c.content) == Some(CellContent::Tower) {
+                if grid.is_walkable(new_col, new_row) {
                     transform.translation.x = new_x;
                     transform.translation.y = new_y;
 
@@ -1855,6 +2510,126 @@ fn troop_movement_system(
                     let dist_to_waypoint = (target_pos - new_pos).length();
                     if dist_to_waypoint < grid.cell_width {
                         movement.current_path_index += 1;
+                    }
+                } else if let Some((target_col, target_row)) = grid.screen_to_grid(target_pos) {
+                    if grid.is_walkable(target_col, target_row) {
+                        transform.translation.x = target_pos.x;
+                        transform.translation.y = target_pos.y;
+                        movement.current_path_index += 1;
+                    } else {
+                        movement.path.clear();
+                        movement.current_path_index = 0;
+                    }
+                }
+            }
+        }
+
+        // Détection de blocage : si la troupe ne bouge presque pas, recalculer un chemin
+        let moved_dist = (current_pos - movement.last_pos).length();
+        if moved_dist < grid.cell_width * 0.05 {
+            movement.stuck_time += time.delta_secs();
+        } else {
+            movement.stuck_time = 0.0;
+            movement.last_pos = current_pos;
+        }
+
+        if movement.stuck_time > 0.35 && movement.last_repath > 0.3 {
+            if let Some((start_col, start_row)) = grid.screen_to_grid(current_pos) {
+                let (start_col, start_row) = if grid.is_walkable(start_col, start_row) {
+                    (start_col, start_row)
+                } else {
+                    find_nearest_walkable(&grid, start_col, start_row)
+                        .unwrap_or((start_col, start_row))
+                };
+
+                let enemy_towers_alive = match troop.side {
+                    Side::Player => tower_state.enemy_alive > 0,
+                    Side::Enemy => tower_state.player_alive > 0,
+                };
+
+                if !enemy_towers_alive {
+                    let (goal_col, goal_row) = find_end_goal(&grid, troop.side, start_col);
+                    movement.path = find_smart_path(&grid, (start_col, start_row), (goal_col, goal_row), troop.side);
+                } else {
+                    let (tower_col, tower_row) = match troop.side {
+                        Side::Player => {
+                            let left_dist = ((start_col as i32 - ENEMY_LEFT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - ENEMY_LEFT_TOWER_ROW as i32).abs()) as usize;
+                            let right_dist = ((start_col as i32 - ENEMY_RIGHT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - ENEMY_RIGHT_TOWER_ROW as i32).abs()) as usize;
+
+                            if left_dist < right_dist {
+                                (ENEMY_LEFT_TOWER_COL, ENEMY_LEFT_TOWER_ROW)
+                            } else {
+                                (ENEMY_RIGHT_TOWER_COL, ENEMY_RIGHT_TOWER_ROW)
+                            }
+                        }
+                        Side::Enemy => {
+                            let left_dist = ((start_col as i32 - PLAYER_LEFT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - PLAYER_LEFT_TOWER_ROW as i32).abs()) as usize;
+                            let right_dist = ((start_col as i32 - PLAYER_RIGHT_TOWER_COL as i32).abs()
+                                + (start_row as i32 - PLAYER_RIGHT_TOWER_ROW as i32).abs()) as usize;
+
+                            if left_dist < right_dist {
+                                (PLAYER_LEFT_TOWER_COL, PLAYER_LEFT_TOWER_ROW)
+                            } else {
+                                (PLAYER_RIGHT_TOWER_COL, PLAYER_RIGHT_TOWER_ROW)
+                            }
+                        }
+                    };
+
+                    let (target_col, target_row) = grid.find_attack_cell((tower_col, tower_row), troop.side);
+                    movement.path = find_smart_path(&grid, (start_col, start_row), (target_col, target_row), troop.side);
+                }
+
+                movement.current_path_index = 0;
+                movement.last_repath = 0.0;
+                movement.stuck_time = 0.0;
+            }
+        }
+
+        if movement.stuck_time > 0.8 {
+            if let Some((start_col, start_row)) = grid.screen_to_grid(current_pos) {
+                if let Some((escape_col, escape_row)) = find_nearest_walkable(&grid, start_col, start_row) {
+                    let escape_pos = grid.grid_to_screen(escape_col, escape_row);
+                    transform.translation.x = escape_pos.x;
+                    transform.translation.y = escape_pos.y;
+                    movement.path.clear();
+                    movement.current_path_index = 0;
+                    movement.last_repath = 0.0;
+                    movement.stuck_time = 0.0;
+                    movement.last_pos = escape_pos;
+                }
+            }
+        }
+
+        // Score si la troupe atteint la base ennemie (après destruction des tours)
+        if let Some((col, row)) = grid.screen_to_grid(Vec2::new(transform.translation.x, transform.translation.y)) {
+            let enemy_towers_alive = match troop.side {
+                Side::Player => tower_state.enemy_alive > 0,
+                Side::Enemy => tower_state.player_alive > 0,
+            };
+
+            if !enemy_towers_alive {
+                let reached_base = match troop.side {
+                    Side::Player => row >= GRID_ROWS.saturating_sub(2),
+                    Side::Enemy => row <= 1,
+                };
+
+                if reached_base {
+                    match troop.side {
+                        Side::Player => base_score.player += 1,
+                        Side::Enemy => base_score.enemy += 1,
+                    }
+
+                    commands.entity(troop_entity).despawn_recursive();
+
+                    if base_score.player >= base_score.limit {
+                        end_game_data.is_victory = true;
+                        next_state.set(AppState::EndGame);
+                    } else if base_score.enemy >= base_score.limit {
+                        end_game_data.is_victory = false;
+                        next_state.set(AppState::EndGame);
                     }
                 }
             }
@@ -1962,6 +2737,30 @@ fn process_death_timer_system(
         let alpha = 1.0 - ratio;
     // Use white with varying alpha for fade-out (keeps it simple)
     sprite.color = Color::srgba(1.0, 1.0, 1.0, alpha);
+
+        if death_timer.0.finished() {
+            commands.entity(entity).despawn_recursive();
+        }
+    }
+}
+
+/// Traite le fade-out et le despawn après la mort des tours
+fn process_tower_death_timer_system(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut query: Query<(Entity, &mut DeathTimer, &mut Sprite, &Transform), With<Tower>>,
+) {
+    for (entity, mut death_timer, mut sprite, transform) in query.iter_mut() {
+        death_timer.0.tick(time.delta());
+
+        let ratio = if death_timer.0.duration().as_secs_f32() > 0.0 {
+            (death_timer.0.elapsed().as_secs_f32() / death_timer.0.duration().as_secs_f32()).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        let alpha = 1.0 - ratio;
+        sprite.color = Color::srgba(1.0, 1.0, 1.0, alpha);
 
         if death_timer.0.finished() {
             commands.entity(entity).despawn_recursive();

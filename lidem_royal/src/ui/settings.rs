@@ -1,4 +1,5 @@
 use super::{AppState, LoggedUser};
+use bevy::audio::{AudioSink, Volume};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -50,11 +51,14 @@ impl Plugin for SettingsPlugin {
                     update_input_visual_state,
                     update_cursor_blink,
                     handle_volume_buttons,
+                    update_settings_music_volume,
                     handle_avatar_pick_button,
                     handle_preset_avatar_button,
                     handle_open_preset_popup,
                     handle_close_preset_popup,
                     update_settings_ui,
+                    handle_logout_button,
+
                 )
                     .run_if(in_state(AppState::Settings)),
             )
@@ -109,6 +113,37 @@ fn get_runtime() -> &'static tokio::runtime::Runtime {
 
 #[derive(Component)]
 struct SettingsScreen;
+
+#[derive(Component)]
+struct SettingsMusic;
+
+#[derive(Component)]
+struct LogoutButton;
+
+type LogoutButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (Changed<Interaction>, With<LogoutButton>),
+>;
+
+fn handle_logout_button(
+    mut interaction_query: LogoutButtonQuery,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut logged_user: ResMut<LoggedUser>,
+) {
+    for (interaction, mut color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                let _ = session::delete_token();
+                logged_user.username.clear();
+                next_state.set(AppState::Login);
+            }
+            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
+            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
+        }
+    }
+}
 
 #[derive(Component)]
 struct BackButton;
@@ -312,6 +347,8 @@ impl Default for AvatarPresetListChannel {
     }
 }
 
+
+
 #[derive(Resource)]
 struct AvatarPresetApplyChannel {
     sender: Sender<AvatarPresetApplyEvent>,
@@ -409,9 +446,9 @@ impl Default for SettingsState {
 }
 
 #[derive(Resource)]
-struct AudioSettings {
-    music_volume: f32,
-    sfx_volume: f32,
+pub(crate) struct AudioSettings {
+    pub(crate) music_volume: f32,
+    pub(crate) sfx_volume: f32,
 }
 
 impl Default for AudioSettings {
@@ -492,6 +529,17 @@ fn setup_settings_ui(
     }
 
     commands.spawn((Camera2d, SettingsScreen));
+
+    let music_handle = asset_server.load("sounds/music_intro.mp3");
+    commands.spawn((
+        AudioPlayer::new(music_handle),
+        PlaybackSettings {
+            volume: Volume::new(settings_state.music_volume),
+            ..PlaybackSettings::LOOP
+        },
+        SettingsMusic,
+        SettingsScreen,
+    ));
 
     commands
         .spawn((
@@ -631,6 +679,29 @@ fn setup_settings_ui(
                     ));
                 });
 
+                parent
+                        .spawn((
+                            Button,
+                            Node {
+                                margin: UiRect::top(Val::Px(12.0)),
+                                padding: UiRect::all(Val::Px(12.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
+                            SettingsScreen,
+                            LogoutButton,
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                Text::new("Déconnexion"),
+                                TextFont {
+                                    font: font.clone(),
+                                    font_size: 16.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                            ));
+                        });
             parent.spawn((
                 Text::new(""),
                 TextFont {
@@ -1370,6 +1441,8 @@ fn update_cursor_blink(
 
 /// Ajuste les volumes musique/SFX via les boutons +/–.
 fn handle_volume_buttons(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut down_query: Query<(&Interaction, &VolumeDownButton), Changed<Interaction>>,
     mut up_query: Query<(&Interaction, &VolumeUpButton), Changed<Interaction>>,
     mut settings_state: ResMut<SettingsState>,
@@ -1378,14 +1451,49 @@ fn handle_volume_buttons(
         if *interaction == Interaction::Pressed {
             let volume = volume_mut(&mut settings_state, button.0);
             *volume = (*volume - 0.05).clamp(0.0, 1.0);
+            if matches!(button.0, AudioChannel::Sfx) {
+                spawn_sfx_preview(&mut commands, &asset_server, *volume);
+            }
         }
     }
     for (interaction, button) in &mut up_query {
         if *interaction == Interaction::Pressed {
             let volume = volume_mut(&mut settings_state, button.0);
             *volume = (*volume + 0.05).clamp(0.0, 1.0);
+            if matches!(button.0, AudioChannel::Sfx) {
+                spawn_sfx_preview(&mut commands, &asset_server, *volume);
+            }
         }
     }
+}
+
+fn update_settings_music_volume(
+    settings_state: Res<SettingsState>,
+    music_query: Query<&AudioSink, With<SettingsMusic>>,
+) {
+    if !settings_state.is_changed() {
+        return;
+    }
+
+    for sink in &music_query {
+        sink.set_volume(settings_state.music_volume);
+    }
+}
+
+fn spawn_sfx_preview(commands: &mut Commands, asset_server: &AssetServer, volume: f32) {
+    if volume <= 0.0 {
+        return;
+    }
+
+    let sfx_handle = asset_server.load("sounds/sfx28-attack-338386.mp3");
+    commands.spawn((
+        AudioPlayer::new(sfx_handle),
+        PlaybackSettings {
+            volume: Volume::new(volume),
+            ..PlaybackSettings::DESPAWN
+        },
+        SettingsScreen,
+    ));
 }
 
 /// Ouvre le sélecteur de fichier pour choisir un avatar local.
@@ -1588,7 +1696,7 @@ fn handle_avatar_preset_list_result(
         let Ok((container, children)) = container_query.get_single() else { continue };
         if let Some(children) = children {
             for child in children.iter() {
-                commands.entity(*child).despawn_recursive();
+                commands.entity(*child).try_despawn_recursive();
             }
         }
 
@@ -2062,7 +2170,7 @@ fn volume_mut(settings_state: &mut SettingsState, channel: AudioChannel) -> &mut
 /// Nettoie l’UI des paramètres lors de la sortie d’état.
 fn cleanup_settings_ui(mut commands: Commands, query: Query<Entity, With<SettingsScreen>>) {
     for entity in query.iter() {
-        commands.entity(entity).despawn_recursive();
+        commands.entity(entity).try_despawn_recursive();
     }
 }
 
