@@ -11,7 +11,6 @@ impl Plugin for HomePlugin {
             .add_systems(
                 Update,
                 (
-                    handle_logout_button,
                     handle_settings_button,
                     handle_play_button,
                 )
@@ -24,8 +23,6 @@ impl Plugin for HomePlugin {
 #[derive(Component)]
 struct HomeScreen;
 
-#[derive(Component)]
-struct LogoutButton;
 
 #[derive(Component)]
 struct PlayButton;
@@ -37,12 +34,7 @@ struct SettingsButton;
 #[derive(Component)]
 struct HomeMusic;
 
-type LogoutButtonQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static mut BackgroundColor),
-    (Changed<Interaction>, With<LogoutButton>),
->;
+
 
 fn setup_home_ui(
     mut commands: Commands,
@@ -137,31 +129,6 @@ fn setup_home_ui(
                             ..default()
                         },
                     ));
-
-                    content
-                        .spawn((
-                            Button,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                right: Val::Px(20.0),
-                                top: Val::Px(10.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-                            LogoutButton,
-                        ))
-                        .with_children(|p| {
-                            p.spawn((
-                                Text::new("Déconnexion"),
-                                TextFont {
-                                    font: font.clone(),
-                                    font_size: 16.0,
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                            ));
-                        });
                 });
 
             // ───── CENTRE ─────
@@ -223,23 +190,7 @@ fn setup_home_ui(
         });
 }
 
-fn handle_logout_button(
-    mut interaction_query: LogoutButtonQuery,
-    mut next_state: ResMut<NextState<AppState>>,
-    mut logged_user: ResMut<LoggedUser>,
-) {
-    for (interaction, mut color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                let _ = session::delete_token();
-                logged_user.username.clear();
-                next_state.set(AppState::Login);
-            }
-            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
-            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-        }
-    }
-}
+
 
 fn handle_settings_button(
     mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<SettingsButton>)>,
