@@ -315,6 +315,7 @@ fn handle_buy_cooks_button(
     mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<BuyCooksButton>)>,
     root_query: Query<Entity, With<ShopRoot>>,
     popup_query: Query<Entity, With<BuyCooksPopup>>,
+    purchase_flow: Res<BuyCooksPurchaseFlow>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
 ) {
@@ -323,6 +324,10 @@ fn handle_buy_cooks_button(
             continue;
         }
         if popup_query.iter().next().is_some() {
+            return;
+        }
+        // Bloquer pendant le loader et la popup de validation
+        if purchase_flow.phase.is_some() {
             return;
         }
         let Ok(root) = root_query.get_single() else { return };
@@ -642,10 +647,17 @@ fn handle_buy_card_button(
     mut interaction_query: Query<(&Interaction, &BuyCardButton, &mut BackgroundColor), (Changed<Interaction>, With<Button>)>,
     buy_card_channel: Res<BuyCardChannel>,
     cooks: Res<CooksResource>,
+    purchase_flow: Res<BuyCooksPurchaseFlow>,
+    popup_query: Query<Entity, With<BuyCooksPopup>>,
 ) {
     for (interaction, buy_button, mut color) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
+                // Bloquer tant que la popup d'achat cooks (loader ou validation) est affichée
+                if purchase_flow.phase.is_some() || popup_query.iter().next().is_some() {
+                    *color = BackgroundColor(Color::srgba(0.25, 0.55, 0.78, 0.95));
+                    continue;
+                }
                 if cooks.owned < buy_button.cost {
                     println!("❌ Pas assez de cooks! Besoin: {}, Possédé: {}", buy_button.cost, cooks.owned);
                     *color = BackgroundColor(Color::srgba(0.25, 0.55, 0.78, 0.95));
