@@ -425,13 +425,13 @@ async fn extract_user_id(
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Vérifier la session
-    let username = services::session_service::verify_session(&state.db, token)
+    let session_data = services::session_service::verify_session(&state.db, token)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Récupérer l'utilisateur
-    let user = services::user_service::get_user_by_username(&state.db, &username)
+    let user = services::user_service::get_user_by_username(&state.db, &session_data.username)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
