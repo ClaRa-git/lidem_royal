@@ -662,7 +662,7 @@ async fn upload_avatar(
 
     // Verify session
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -942,7 +942,7 @@ async fn change_username(
     }
 
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -965,7 +965,7 @@ async fn change_username(
 
     // Vérifier si le nouveau pseudo est déjà pris
     if let Ok(Some(_)) = services::user_service::get_user_by_username(&state.db, new_username).await {
-        if new_username != username {
+        if new_username != username.as_str() {
             return (
                 StatusCode::CONFLICT,
                 Json(ChangeUsernameResponse {
@@ -1401,7 +1401,7 @@ async fn get_audio_settings(
 ) -> impl IntoResponse {
     // Verify session and get username
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -1477,7 +1477,7 @@ async fn update_audio_settings(
 ) -> impl IntoResponse {
     // Verify session and get username
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
