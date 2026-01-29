@@ -5,6 +5,7 @@ use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use bevy::ui::FocusPolicy;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::OnceLock;
+use crate::client::get_runtime;
 
 // ==========================
 // THEME CLASH ROYALE - TOY STYLE
@@ -42,20 +43,6 @@ const BORDER_THICK: f32 = 5.0;
 
 const PH_USER: &str = "Nom d'utilisateur";
 const PH_PASS: &str = "Mot de passe";
-
-/// Runtime Tokio global partagé pour les requêtes HTTP
-static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-
-fn get_runtime() -> &'static tokio::runtime::Runtime {
-    TOKIO_RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("http-worker")
-            .enable_all()
-            .build()
-            .unwrap()
-    })
-}
 
 /// Plugin gérant l'écran de login
 pub struct LoginPlugin;
@@ -1716,8 +1703,13 @@ fn handle_auth_result(
                     if let Err(e) = session::save_token(token) {
                         println!("⚠ Erreur sauvegarde token: {}", e);
                     }
+                    // stocker le token dans le LoggedUser pour les requêtes futures
+                    logged_user.token = token.clone();
+                    println!("DEBUG: token saved and set in LoggedUser: {}", token);
+                } else {
+                    logged_user.token.clear();
                 }
-
+                
                 // Utiliser le username de la popup si disponible, sinon celui du formulaire principal
                 let username = if !login_state.register_username.is_empty() {
                     login_state.register_username.clone()
