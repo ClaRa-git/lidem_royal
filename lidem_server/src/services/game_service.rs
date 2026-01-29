@@ -1,5 +1,6 @@
 use sqlx::FromRow;
 use crate::database::DbPool;
+use bigdecimal::BigDecimal; // <-- ajouté
 
 /// Game status enum
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -172,16 +173,17 @@ pub async fn complete_game(
     replay_data: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE games
-         SET status = 'completed',
-             winner_id = ?,
-             user_crowns = ?,
-             opponent_crowns = ?,
-             user_trophies_change = ?,
-             opponent_trophies_change = ?,
-             duration_seconds = ?,
-             replay_data = ?
-         WHERE id = ?"
+        r#"UPDATE games 
+           SET status = 'completed', 
+               winner_id = ?, 
+               user_crowns = ?, 
+               opponent_crowns = ?, 
+               user_trophies_change = ?, 
+               opponent_trophies_change = ?, 
+               duration_seconds = ?, 
+               replay_data = ?,
+               updated_at = NOW()
+           WHERE id = ?"#
     )
     .bind(winner_id)
     .bind(user_crowns)
@@ -211,15 +213,15 @@ pub async fn get_active_game(
     user_id: i64,
 ) -> Result<Option<Game>, sqlx::Error> {
     let game = sqlx::query_as::<_, Game>(
-        "SELECT id, user_id, opponent_id, arena_id, user_deck_id, opponent_deck_id,
+        r#"SELECT id, user_id, opponent_id, arena_id, user_deck_id, opponent_deck_id,
                 status, winner_id, user_crowns, opponent_crowns,
                 user_trophies_change, opponent_trophies_change,
                 duration_seconds, replay_data, created_at, updated_at
-         FROM games
-         WHERE (user_id = ? OR opponent_id = ?)
-           AND status IN ('pending', 'in_progress')
-         ORDER BY created_at DESC
-         LIMIT 1"
+           FROM games 
+           WHERE (user_id = ? OR opponent_id = ?) 
+             AND status IN ('pending', 'in_progress') 
+           ORDER BY created_at DESC 
+           LIMIT 1"#
     )
     .bind(user_id)
     .bind(user_id)
@@ -230,34 +232,92 @@ pub async fn get_active_game(
 }
 
 /// Get game statistics for a user
-#[derive(Debug, Clone, FromRow, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct GameStats {
     pub total_games: i64,
     pub wins: i64,
     pub losses: i64,
-    pub draws: i64,
+    pub abandons: i64,
+    pub win_rate: f64,
+    pub total_trophies_gained: i64,
+    pub total_trophies_lost: i64,
+    pub average_game_duration: Option<f64>,
 }
 
 pub async fn get_user_stats(
     pool: &DbPool,
     user_id: i64,
 ) -> Result<GameStats, sqlx::Error> {
-    let stats = sqlx::query_as::<_, GameStats>(
-        "SELECT
-            COUNT(*) as total_games,
-            SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END) as wins,
-            SUM(CASE WHEN winner_id IS NOT NULL AND winner_id != ? THEN 1 ELSE 0 END) as losses,
-            SUM(CASE WHEN winner_id IS NULL AND status = 'completed' THEN 1 ELSE 0 END) as draws
-         FROM games
-         WHERE (user_id = ? OR opponent_id = ?)
-           AND status = 'completed'"
+    let row = sqlx::query!(
+        r#"SELECT 
+             COUNT(*) as total_games,
+             COUNT(CASE WHEN winner_id = ? THEN 1 END) as wins,
+             COUNT(CASE WHEN winner_id IS NOT NULL AND winner_id != ? THEN 1 END) as losses,
+             COUNT(CASE WHEN status = 'abandoned' THEN 1 END) as abandons
+           FROM games 
+           WHERE user_id = ? OR opponent_id = ?"#,
+        user_id,
+        user_id,
+        user_id,
+        user_id
     )
-    .bind(user_id)
-    .bind(user_id)
-    .bind(user_id)
-    .bind(user_id)
     .fetch_one(pool.as_ref())
     .await?;
 
-    Ok(stats)
+    // utiliser l'API runtime pour éviter double-Option du macro
+    let trophies_gained_bd: Option<BigDecimal> = sqlx::query_scalar::<_, BigDecimal>(
+        "SELECT COALESCE(SUM(user_trophies_change), 0) FROM games WHERE (user_id = ? OR opponent_id = ?) AND user_trophies_change > 0"
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_optional(pool.as_ref())
+    .await?;
+
+    let trophies_lost_bd: Option<BigDecimal> = sqlx::query_scalar::<_, BigDecimal>(
+        "SELECT COALESCE(SUM(ABS(user_trophies_change)), 0) FROM games WHERE (user_id = ? OR opponent_id = ?) AND user_trophies_change < 0"
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_optional(pool.as_ref())
+    .await?;
+
+    let avg_duration_bd: Option<BigDecimal> = sqlx::query_scalar::<_, BigDecimal>(
+        "SELECT AVG(CAST(duration_seconds AS DECIMAL(10,2))) FROM games WHERE (user_id = ? OR opponent_id = ?) AND duration_seconds IS NOT NULL"
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_optional(pool.as_ref())
+    .await?;
+
+    // conversions sécurisées
+    let trophies_gained = trophies_gained_bd
+        .and_then(|bd| bd.to_string().parse::<i64>().ok())
+        .unwrap_or(0);
+    let trophies_lost = trophies_lost_bd
+        .and_then(|bd| bd.to_string().parse::<i64>().ok())
+        .unwrap_or(0);
+    let avg_duration = avg_duration_bd
+        .and_then(|bd| bd.to_string().parse::<f64>().ok());
+
+    let total_games = row.total_games;
+    let wins = row.wins;
+    let losses = row.losses;
+    let abandons = row.abandons;
+    
+    let win_rate = if total_games > 0 {
+        (wins as f64 / total_games as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(GameStats {
+        total_games,
+        wins,
+        losses,
+        abandons,
+        win_rate,
+        total_trophies_gained: trophies_gained,
+        total_trophies_lost: trophies_lost,
+        average_game_duration: avg_duration,
+    })
 }
