@@ -49,10 +49,13 @@ fn setup_home_ui(
     logged_user: Res<LoggedUser>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Bungee-Regular.ttf");
+    let font: Handle<Font> = asset_server.load("fonts/Bungee-Regular.ttf");
+
     commands.spawn((Camera2d, HomeScreen));
 
-    // Musique d'intro en boucle
+
+
+    // 🎵 Musique d'intro
     let music_handle = asset_server.load("sounds/music_intro.mp3");
     commands.spawn((
         AudioPlayer::new(music_handle),
@@ -61,6 +64,43 @@ fn setup_home_ui(
         HomeScreen,
     ));
 
+    // 🌄 BACKGROUND FULLSCREEN
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            HomeScreen,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                ImageNode::new(asset_server.load("images/backgrounds/background.png")),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Auto,
+                    min_height: Val::Percent(100.0),
+                    ..default()
+                },
+            ));
+        });
+
+    // 🌑 Voile sombre pour lisibilité
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        HomeScreen,
+    ));
+
+    // 🧱 ROOT UI
     commands
         .spawn((
             Node {
@@ -69,27 +109,25 @@ fn setup_home_ui(
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.05, 0.06, 0.08)),
+            BackgroundColor(Color::NONE),
             HomeScreen,
         ))
         .with_children(|parent| {
 
-            // ───── HEADER (username + logout) ─────
+            // ───── HEADER ─────
             parent
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(60.0),
-                        ..default()
-                    },
-                ))
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(60.0),
+                    ..default()
+                })
                 .with_children(|content| {
                     content.spawn((
                         Text::new(format!("Logged as: {}", logged_user.username)),
-                        TextFont { 
+                        TextFont {
                             font: font.clone(),
-                            font_size: 20.0, 
-                            ..default() 
+                            font_size: 20.0,
+                            ..default()
                         },
                         TextColor(Color::WHITE),
                         Node {
@@ -116,17 +154,17 @@ fn setup_home_ui(
                         .with_children(|p| {
                             p.spawn((
                                 Text::new("Déconnexion"),
-                                TextFont { 
+                                TextFont {
                                     font: font.clone(),
-                                    font_size: 16.0, 
-                                    ..default() 
+                                    font_size: 16.0,
+                                    ..default()
                                 },
                                 TextColor(Color::WHITE),
                             ));
                         });
                 });
 
-            // ───── ZONE CENTRALE ─────
+            // ───── CENTRE ─────
             parent
                 .spawn((
                     Node {
@@ -136,45 +174,44 @@ fn setup_home_ui(
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         row_gap: Val::Percent(2.0),
-                        padding: UiRect::bottom(Val::Percent(12.0)), 
-
+                        padding: UiRect::bottom(Val::Percent(12.0)),
                         ..default()
                     },
                 ))
                 .with_children(|content| {
 
-                    // IMAGE
+                    // Image centrale
                     content.spawn((
                         ImageNode::new(asset_server.load("images/icons/map1_rogned.png")),
                         Node {
-                            height: Val::Percent(50.0), // ajuste ici
+                            height: Val::Percent(50.0),
                             aspect_ratio: Some(408.0 / 612.0),
                             flex_shrink: 0.0,
                             ..default()
                         },
                     ));
 
-                    // BOUTON
+                    // 🎮 BOUTON AVEC IMAGE
                     content
                         .spawn((
                             Button,
                             Node {
                                 height: Val::Percent(4.0),
-                                aspect_ratio : Some(260.0/50.0),                               
+                                aspect_ratio: Some(260.0 / 50.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
                             },
-                            BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
+                            ImageNode::new(asset_server.load("images/icons/piece_violette.png")),
                             PlayButton,
                         ))
                         .with_children(|p| {
                             p.spawn((
                                 Text::new("Lancer une partie"),
-                                TextFont { 
+                                TextFont {
                                     font: font.clone(),
-                                    font_size: 14.0, 
-                                    ..default() 
+                                    font_size: 14.0,
+                                    ..default()
                                 },
                                 TextColor(Color::WHITE),
                             ));
