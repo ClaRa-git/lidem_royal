@@ -49,7 +49,7 @@ fn setup_home_ui(
     logged_user: Res<LoggedUser>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     commands.spawn((Camera2d, HomeScreen));
 
     // Musique d'intro en boucle

@@ -118,9 +118,9 @@ struct PromoCodeState {
 
 impl Default for ShopState {
     fn default() -> Self {
-        Self { 
-            current_filter: CardFilter::All, 
-            cards: Vec::new(), 
+        Self {
+            current_filter: CardFilter::All,
+            cards: Vec::new(),
             is_loading: true,
         }
     }
@@ -206,7 +206,7 @@ fn save_cooks_to_database(cooks: Res<CooksResource>) {
 
 fn generate_cooks_over_time(time: Res<Time>, mut cooks: ResMut<CooksResource>) {
     cooks.timer.tick(time.delta());
-    
+
     if cooks.timer.just_finished() {
         cooks.available += 1;
         println!("🍪 +1 Cooks disponible! Total à récupérer: {}", cooks.available);
@@ -224,7 +224,7 @@ fn update_cooks_display(
         for mut text in &mut owned_query {
             **text = format!("{}", cooks.owned);
         }
-        
+
         for mut text in &mut available_query {
             **text = format!("{}", cooks.available);
         }
@@ -304,7 +304,7 @@ fn handle_promo_code_input(
     let is_focused = interaction_query
         .iter()
         .any(|interaction| *interaction != Interaction::None);
-    
+
     if !is_focused {
         return;
     }
@@ -337,7 +337,7 @@ fn handle_promo_code_button(
     for (interaction, mut color) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
-                if promo_state.input.to_lowercase() == "blangéro" || 
+                if promo_state.input.to_lowercase() == "blangéro" ||
                    promo_state.input.to_lowercase() == "blangero" {
                     cooks.owned += 5000;
                     println!("🎉 Code promo valide! +5000 cooks! Total: {}", cooks.owned);
@@ -358,7 +358,7 @@ fn handle_promo_code_button(
 }
 
 fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_state: Res<ShopState>, cooks: Res<CooksResource>, promo_state: Res<PromoCodeState>) {
-    let font = asset_server.load("fonts/Roboto-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     let background_image = asset_server.load("ui/boutique_page/boutique_background.png");
     let cooks_image = asset_server.load("images/icons/cooks.png");
 
@@ -860,7 +860,7 @@ fn spawn_card_item(parent: &mut ChildBuilder, card: &network::Card, asset_server
                     },
                     TextColor(get_rarity_color(&card.rarity)),
                 ));
-                
+
                 parent.spawn((
                     Text::new(format!("ELIXIR: {}", card.elixir_cost)),
                     TextFont {
@@ -1008,8 +1008,8 @@ fn handle_shop_data_loaded(mut events: EventReader<ShopDataEvent>, mut shop_stat
 
 fn rebuild_shop_ui_on_data_change(shop_state: Res<ShopState>, mut commands: Commands, asset_server: Res<AssetServer>, cooks: Res<CooksResource>, promo_state: Res<PromoCodeState>, query: Query<Entity, With<ShopScreen>>) {
     if shop_state.is_changed() && !shop_state.is_loading {
-        for e in query.iter() { 
-            commands.entity(e).despawn_recursive(); 
+        for e in query.iter() {
+            commands.entity(e).despawn_recursive();
         }
         setup_shop_ui(commands, asset_server, shop_state, cooks, promo_state);
     }
@@ -1024,7 +1024,7 @@ fn handle_filter_buttons(
         if *int == Interaction::Pressed && state.current_filter != *filter {
             state.current_filter = *filter;
             state.is_loading = true;
-            
+
             let sender = shop_channel.sender.clone();
             let filter_type = filter.to_api_type();
             
