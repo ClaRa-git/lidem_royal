@@ -13,7 +13,6 @@ impl Plugin for HomePlugin {
             .add_systems(
                 Update,
                 (
-                    handle_logout_button,
                     handle_settings_button,
                     handle_play_button,
                     update_home_music_volume,
@@ -27,8 +26,6 @@ impl Plugin for HomePlugin {
 #[derive(Component)]
 struct HomeScreen;
 
-#[derive(Component)]
-struct LogoutButton;
 
 #[derive(Component)]
 struct PlayButton;
@@ -40,12 +37,7 @@ struct SettingsButton;
 #[derive(Component)]
 struct HomeMusic;
 
-type LogoutButtonQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static mut BackgroundColor),
-    (Changed<Interaction>, With<LogoutButton>),
->;
+
 
 fn setup_home_ui(
     mut commands: Commands,
@@ -53,10 +45,13 @@ fn setup_home_ui(
     audio_settings: Res<AudioSettings>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Bungee-Regular.ttf");
+    let font: Handle<Font> = asset_server.load("fonts/Bungee-Regular.ttf");
+
     commands.spawn((Camera2d, HomeScreen));
 
-    // Musique d'intro en boucle
+
+
+    // 🎵 Musique d'intro
     let music_handle = asset_server.load("sounds/music_intro.mp3");
     commands.spawn((
         AudioPlayer::new(music_handle),
@@ -68,6 +63,43 @@ fn setup_home_ui(
         HomeScreen,
     ));
 
+    // 🌄 BACKGROUND FULLSCREEN
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            HomeScreen,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                ImageNode::new(asset_server.load("images/backgrounds/background.png")),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Auto,
+                    min_height: Val::Percent(100.0),
+                    ..default()
+                },
+            ));
+        });
+
+    // 🌑 Voile sombre pour lisibilité
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        HomeScreen,
+    ));
+
+    // 🧱 ROOT UI
     commands
         .spawn((
             Node {
@@ -76,27 +108,25 @@ fn setup_home_ui(
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.05, 0.06, 0.08)),
+            BackgroundColor(Color::NONE),
             HomeScreen,
         ))
         .with_children(|parent| {
 
-            // ───── HEADER (username + logout) ─────
+            // ───── HEADER ─────
             parent
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(60.0),
-                        ..default()
-                    },
-                ))
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(60.0),
+                    ..default()
+                })
                 .with_children(|content| {
                     content.spawn((
                         Text::new(format!("Logged as: {}", logged_user.username)),
-                        TextFont { 
+                        TextFont {
                             font: font.clone(),
-                            font_size: 20.0, 
-                            ..default() 
+                            font_size: 20.0,
+                            ..default()
                         },
                         TextColor(Color::WHITE),
                         Node {
@@ -106,34 +136,9 @@ fn setup_home_ui(
                             ..default()
                         },
                     ));
-
-                    content
-                        .spawn((
-                            Button,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                right: Val::Px(20.0),
-                                top: Val::Px(10.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-                            LogoutButton,
-                        ))
-                        .with_children(|p| {
-                            p.spawn((
-                                Text::new("Déconnexion"),
-                                TextFont { 
-                                    font: font.clone(),
-                                    font_size: 16.0, 
-                                    ..default() 
-                                },
-                                TextColor(Color::WHITE),
-                            ));
-                        });
                 });
 
-            // ───── ZONE CENTRALE ─────
+            // ───── CENTRE ─────
             parent
                 .spawn((
                     Node {
@@ -143,47 +148,51 @@ fn setup_home_ui(
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         row_gap: Val::Percent(2.0),
-                        padding: UiRect::bottom(Val::Percent(12.0)), 
-
+                        padding: UiRect::bottom(Val::Percent(12.0)),
                         ..default()
                     },
                 ))
                 .with_children(|content| {
 
-                    // IMAGE
+                    // Image centrale
                     content.spawn((
                         ImageNode::new(asset_server.load("images/icons/map1_rogned.png")),
                         Node {
-                            height: Val::Percent(50.0), // ajuste ici
+                            height: Val::Percent(60.0),
                             aspect_ratio: Some(408.0 / 612.0),
                             flex_shrink: 0.0,
                             ..default()
                         },
                     ));
 
-                    // BOUTON
+                    // 🎮 BOUTON AVEC IMAGE
                     content
                         .spawn((
                             Button,
                             Node {
-                                height: Val::Percent(4.0),
-                                aspect_ratio : Some(260.0/50.0),                               
+                                width: Val::Px(200.0),      // largeur fixe
+                                height: Val::Px(70.0),      // ⬅️ hauteur plus grande
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
                             },
-                            BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
+
+                            ImageNode::new(asset_server.load("images/icons/piece_violette.png")),
                             PlayButton,
                         ))
                         .with_children(|p| {
                             p.spawn((
                                 Text::new("Lancer une partie"),
-                                TextFont { 
+                                TextFont {
                                     font: font.clone(),
-                                    font_size: 14.0, 
-                                    ..default() 
+                                    font_size: 14.0,
+                                    ..default()
                                 },
                                 TextColor(Color::WHITE),
+                                Node {
+                                    margin: UiRect::top(Val::Px(12.0)), // ⬅️ décale vers le bas
+                                    ..default()
+                                },
                             ));
                         });
                 });
@@ -206,23 +215,7 @@ fn update_home_music_volume(
     }
 }
 
-fn handle_logout_button(
-    mut interaction_query: LogoutButtonQuery,
-    mut next_state: ResMut<NextState<AppState>>,
-    mut logged_user: ResMut<LoggedUser>,
-) {
-    for (interaction, mut color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                let _ = session::delete_token();
-                logged_user.username.clear();
-                next_state.set(AppState::Login);
-            }
-            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
-            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-        }
-    }
-}
+
 
 fn handle_settings_button(
     mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<SettingsButton>)>,

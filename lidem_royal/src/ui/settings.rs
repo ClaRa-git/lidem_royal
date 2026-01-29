@@ -57,6 +57,8 @@ impl Plugin for SettingsPlugin {
                     handle_open_preset_popup,
                     handle_close_preset_popup,
                     update_settings_ui,
+                    handle_logout_button,
+
                 )
                     .run_if(in_state(AppState::Settings)),
             )
@@ -114,6 +116,34 @@ struct SettingsScreen;
 
 #[derive(Component)]
 struct SettingsMusic;
+
+#[derive(Component)]
+struct LogoutButton;
+
+type LogoutButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (Changed<Interaction>, With<LogoutButton>),
+>;
+
+fn handle_logout_button(
+    mut interaction_query: LogoutButtonQuery,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut logged_user: ResMut<LoggedUser>,
+) {
+    for (interaction, mut color) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                let _ = session::delete_token();
+                logged_user.username.clear();
+                next_state.set(AppState::Login);
+            }
+            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
+            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
+        }
+    }
+}
 
 #[derive(Component)]
 struct BackButton;
@@ -316,6 +346,8 @@ impl Default for AvatarPresetListChannel {
         Self { sender, receiver }
     }
 }
+
+
 
 #[derive(Resource)]
 struct AvatarPresetApplyChannel {
@@ -647,6 +679,29 @@ fn setup_settings_ui(
                     ));
                 });
 
+                parent
+                        .spawn((
+                            Button,
+                            Node {
+                                margin: UiRect::top(Val::Px(12.0)),
+                                padding: UiRect::all(Val::Px(12.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
+                            SettingsScreen,
+                            LogoutButton,
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                Text::new("Déconnexion"),
+                                TextFont {
+                                    font: font.clone(),
+                                    font_size: 16.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                            ));
+                        });
             parent.spawn((
                 Text::new(""),
                 TextFont {
