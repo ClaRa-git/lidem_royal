@@ -131,3 +131,12 @@ VALUES (
     'Rare',
     'cards/soldat.png'
 ) ON DUPLICATE KEY UPDATE label=label;
+
+INSERT INTO arenas (name, required_trophies, icon_path) VALUES
+('Arène d''entraînement', 0, 'arenas/training'),
+('Arène des Gobelins', 400, 'arenas/goblin'),
+('Arène des Os', 800, 'arenas/bone'),
+('Arène Barbare', 1100, 'arenas/barbarian'),
+('Vallée des Sorts', 1400, 'arenas/spell_valley'),
+('Atelier du Constructeur', 1700, 'arenas/builder'),
+('Arène Royale', 2000, 'arenas/royal');
