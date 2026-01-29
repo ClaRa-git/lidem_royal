@@ -6,7 +6,7 @@ use crate::ui::timer::CombatManager;
 /* ===================== Components ===================== */
 
 use crate::components::{
-    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    deck_battle::{setup_deck_ui, deck_cooldown_system, setup_elixir_bar, bind_overlays_to_cards, CardData},
     elixir::elixir_regen_system,
     card::DeckCard,
 };
@@ -571,7 +571,7 @@ pub enum TargetPreference {
     GroundAir,   // Les deux
     Buildings,   // Cible les bâtiments en priorité
 }
-
+/*
 // Card data structure
 struct CardData {
     id: usize,
@@ -610,6 +610,7 @@ impl CardData {
         ]
     }
 }
+*/
 
 // Event for card play
 #[derive(Event)]
@@ -648,6 +649,7 @@ impl Plugin for ArenaPlugin {
                 setup_camera,
                 setup_arena,
                 setup_deck_ui,
+                bind_overlays_to_cards,
                 setup_elixir_bar,
             ))
             .add_systems(
@@ -659,9 +661,11 @@ impl Plugin for ArenaPlugin {
                     elixir_regen_system,
                     handle_card_drag,
                     spawn_troop_system,
+                    
                     troop_movement_system,
                     update_health_bars_system,
                     update_tower_health_bars_system,
+                    deck_cooldown_system,
                     troop_animation_system,
                     troop_targeting_system,
                     troop_attack_system,

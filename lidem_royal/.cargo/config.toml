@@ -4,7 +4,9 @@
 
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"
-rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+# Disabled by default: some systems don't have `mold` or it causes linker errors.
+# To enable mold (faster linking on supported systems), uncomment the line below.
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-ld64"]
