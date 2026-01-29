@@ -1,32 +1,12 @@
 use crate::client::{asset_cache::UiAssetCache, network, session};
 use bevy::prelude::*;
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::{AppState, LoggedUser};
+use crate::client::get_runtime;
 
-// Loading screen colors - matching Clash Royale theme
-const LOADING_BG: Color = Color::srgb(0.1, 0.1, 0.1);
-const PROGRESS_BAR_BG: Color = Color::srgb(0.2, 0.2, 0.25);
-const PROGRESS_BAR_FILL: Color = Color::srgb(0.3, 0.6, 0.9); // Blue
-const PROGRESS_BORDER: Color = Color::srgb(0.95, 0.82, 0.45); // Gold
-const TEXT_COLOR: Color = Color::WHITE;
-
-/// Runtime Tokio global partagé
-static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 const MIN_LOADING_DELAY_MS: u64 = 2000;
-
-fn get_runtime() -> &'static tokio::runtime::Runtime {
-    TOKIO_RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("http-worker")
-            .enable_all()
-            .build()
-            .unwrap()
-    })
-}
 
 async fn send_result_with_delay(sender: Sender<SessionCheckResult>, result: SessionCheckResult) {
     tokio::time::sleep(Duration::from_millis(MIN_LOADING_DELAY_MS)).await;
@@ -330,31 +310,34 @@ fn update_loading_status(
     }
 }
 
-fn check_session(session_channel: Res<SessionCheckChannel>) {
+fn check_session(session_channel: Res<SessionCheckChannel>, mut logged_user: ResMut<LoggedUser>) {
     let sender = session_channel.sender.clone();
 
     // Charger le token depuis le fichier
     if let Some(token) = session::load_token() {
-        println!("[LOADING] Token trouvé, vérification...");
+        // conserver le token chargé pour futurs appels réseau (optimiste)
+        logged_user.token = token.clone();
 
+        // Vérification asynchrone du token dans une tâche séparée
         let rt = get_runtime();
         rt.spawn(async move {
-            match network::verify_session(token).await {
-                Ok(response) if response.success => {
-                    println!("[LOADING] Session valide: {:?}", response.username);
-                    println!("[LOADING] icon_url reçu: {:?}", response.icon_url);
+            match network::verify_session(token.clone()).await {
+                Ok(info) => {
+                    // remplir autres infos si besoin (via le canal)
                     send_result_with_delay(
                         sender,
                         SessionCheckResult {
                             has_session: true,
-                            username: response.username,
-                            icon_url: response.icon_url,
+                            username: info.username,
+                            icon_url: info.icon_url,
                         },
                     )
                     .await;
                 }
-                _ => {
-                    println!("[LOADING] Session invalide");
+                Err(_) => {
+                    println!("[LOADING] Token invalide / expiré");
+                    // supprimer le token local si invalide
+                    let _ = session::delete_token();
                     send_result_with_delay(
                         sender,
                         SessionCheckResult {
@@ -370,6 +353,7 @@ fn check_session(session_channel: Res<SessionCheckChannel>) {
     } else {
         println!("[LOADING] Aucun token trouvé");
         // Pas de token, on envoie le résultat avec un délai minimal
+        let sender = session_channel.sender.clone();
         let rt = get_runtime();
         rt.spawn(async move {
             send_result_with_delay(

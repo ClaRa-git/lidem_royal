@@ -1,8 +1,10 @@
 use super::AppState;
 use bevy::prelude::*;
-use bevy::tasks::AsyncComputeTaskPool;
 use crate::ui::timer::CombatManager;
 
+// <<< ajouté : déclaration minimale du plugin
+pub struct ArenaPlugin;
+ 
 /* ===================== Components ===================== */
 
 use crate::components::{
@@ -10,6 +12,8 @@ use crate::components::{
     elixir::elixir_regen_system,
     card::DeckCard,
 };
+use crate::client::network::AbandonGameRequest;
+use crate::client::get_runtime; // already present
 
 // Constantes de la grille
 pub const GRID_COLS: usize = 44;        // Nombre de colonnes
@@ -633,15 +637,16 @@ struct GamePaused(bool);
 #[derive(Resource, Default)]
 struct QuitConfirmationOpen(bool);
 
-/* ===================== Plugin ===================== */
-
-pub struct ArenaPlugin;
+/// Resource pour stocker l'ID de la partie en cours
+#[derive(Resource, Default)]
+pub struct CurrentGameId(pub Option<i64>);
 
 impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GamePaused>()
             .init_resource::<QuitConfirmationOpen>()
             .init_resource::<DragState>()
+            .init_resource::<CurrentGameId>() // Ajouter cette resource
             .add_event::<PlayCardEvent>()
             .add_event::<DamageEvent>()
             .add_systems(OnEnter(AppState::Arena), (
@@ -649,6 +654,7 @@ impl Plugin for ArenaPlugin {
                 setup_arena,
                 setup_deck_ui,
                 setup_elixir_bar,
+                create_new_game, // Nouveau système pour créer une partie
             ))
             .add_systems(
                 Update,
@@ -673,6 +679,27 @@ impl Plugin for ArenaPlugin {
                 ).run_if(in_state(AppState::Arena))
             )
             .add_systems(OnExit(AppState::Arena), cleanup_arena);
+    }
+}
+
+/// Système pour créer une nouvelle partie au lancement de l'arène
+fn create_new_game(
+    mut current_game_id: ResMut<CurrentGameId>,
+    logged_user: Res<super::LoggedUser>,
+) {
+    let user_id = logged_user.id; // LoggedUser.id is i64
+    let token = logged_user.token.clone(); // LoggedUser.token is String
+
+    let rt = get_runtime();
+    // Bloquer brièvement ici pour récupérer l'ID et l'enregistrer dans la Resource
+    match rt.block_on(crate::client::network::create_game(user_id, token)) {
+        Ok(game_id) => {
+            println!("✓ Nouvelle partie créée avec l'ID: {}", game_id);
+            current_game_id.0 = Some(game_id);
+        }
+        Err(err) => {
+            eprintln!("❌ Erreur lors de la création de la partie: {}", err);
+        }
     }
 }
 
@@ -885,11 +912,11 @@ fn handle_button_clicks(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut timer_manager: ResMut<CombatManager>,
+    current_game_id: Res<CurrentGameId>,
+    logged_user: Res<super::LoggedUser>,
 ) {
-    // Préparer le pool et les données immuables une seule fois
-    let pool = AsyncComputeTaskPool::get();
-    let current_game_id = 1;
-    let token = "votre_token".to_string();
+    let game_id = current_game_id.0.unwrap_or(1); // Utiliser 1 par défaut si pas d'ID
+    let token = logged_user.token.clone(); // String, pas Option
 
     for (interaction, pause_opt, quit_opt) in &query {
         // Ne traiter que les clics pressés
@@ -902,15 +929,12 @@ fn handle_button_clicks(
             paused.0 = !paused.0;
             timer_manager.active = !paused.0;
             let paused_state = paused.0;
-            let game_id = current_game_id;
             let token_clone = token.clone();
 
-            // Lancer la requête de pause en tâche asynchrone (fire-and-forget).
-            // On passe &token_clone à la fonction qui attend &str.
-            pool.spawn(async move {
+            let rt = get_runtime();
+            rt.spawn(async move {
                 let _ = crate::ui::game::pause_button(game_id, &token_clone, paused_state).await;
-            })
-            .detach();
+            });
         }
 
         // Ouvrir la popup d'abandon
@@ -918,15 +942,10 @@ fn handle_button_clicks(
             paused.0 = true;
             timer_manager.active = false;
             quit_popup.0 = true;
-            // spawn_quit_popup attend &mut Commands et &Res<AssetServer>
             spawn_quit_popup(&mut commands, &asset_server);
         }
     }
-
-    // IMPORTANT: Ne pas supprimer la resource ArenaGrid ici (cela provoquait des accès ultérieurs)
 }
-
-/* ===================== Quit Popup ===================== */
 
 fn spawn_quit_popup(commands: &mut Commands, asset_server: &Res<AssetServer>) {
     let font = asset_server.load("fonts/Bungee-Regular.ttf");
@@ -1040,37 +1059,50 @@ fn handle_quit_popup_buttons(
     mut app_state: ResMut<NextState<AppState>>,
     popup_query: Query<Entity, With<QuitPopup>>,
     mut commands: Commands,
+    current_game_id: Res<CurrentGameId>,
+    logged_user: Res<super::LoggedUser>,
 ) {
-    let current_game_id = 1;
-    let token = "votre_token";
-    let pool = AsyncComputeTaskPool::get();
+    let game_id = current_game_id.0.unwrap_or(1);
+    let token = logged_user.token.clone(); // String, pas Option
 
     for (interaction, confirm, cancel) in &query {
         if *interaction != Interaction::Pressed {
             continue;
         }
 
-        // ---------- Confirmation Oui ----------
         if confirm.is_some() {
-            // Rediriger vers l'accueil
             app_state.set(AppState::Home);
-            pool.spawn(async move {
-                crate::ui::game::quit_button(current_game_id, token).await;
-            })
-            .detach();
+            // copy simple values out of Bevy resources so we don't move Res/borrowed data into the async
+            let maybe_game_id = current_game_id.0; // Option<i64> is Copy
+            let token_clone = token.clone();
+            let rt = crate::client::get_runtime();
+            rt.spawn(async move {
+                if let Some(game_id) = maybe_game_id {
+                    eprintln!("DEBUG client: calling abandon_game for id={}", game_id);
+                    let payload = AbandonGameRequest {
+                        opponent_id: None,
+                        user_deck_id: None,
+                        user_trophies_change: None,
+                        opponent_trophies_change: None,
+                        duration_seconds: None,
+                        replay_data: None,
+                    };
+                    if let Err(err) = crate::client::network::abandon_game(game_id, &token_clone, payload).await {
+                        eprintln!("❌ Erreur abandon: {}", err);
+                    }
+                } else {
+                    eprintln!("DEBUG client: no current game id, aborting abandon call");
+                }
+            });
         }
 
-        // ---------- Annulation ----------
         if cancel.is_some() {
-            // Reprendre le jeu si on annule
             paused.0 = false;
             timer_manager.active = true;
         }
 
-        // ---------- Fermer popup ----------
         if confirm.is_some() || cancel.is_some() {
             quit_popup.0 = false;
-
             for entity in &popup_query {
                 commands.entity(entity).despawn_recursive();
             }
@@ -1328,6 +1360,7 @@ fn troop_targeting_system(
             }
         }
 
+        // Si tour ennemie trouvée, la cibler
         if let Some((target_entity, _)) = best_tower_target {
             current_target.0 = Some(target_entity);
         } else {
