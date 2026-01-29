@@ -623,3 +623,49 @@ pub async fn fetch_user_card_ids(token: &str) -> Result<UserCardsResponse, Strin
 
     Ok(user_cards_response)
 }
+
+#[derive(Serialize)]
+struct BuyCardRequest {
+    token: String,
+    card_id: i64,
+    cost: u32,
+}
+
+#[derive(Deserialize, Debug)]
+struct BuyCardResponse {
+    success: bool,
+    message: Option<String>,
+}
+
+/// Achète une carte avec des cooks (lie la carte à l'utilisateur)
+pub async fn buy_card(token: &str, card_id: i64, cost: u32) -> Result<(), String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/cards/buy", SERVER_URL))
+        .json(&BuyCardRequest {
+            token: token.to_string(),
+            card_id,
+            cost,
+        })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        let error_text = response.text().await.unwrap_or_default();
+        return Err(format!("Erreur serveur: {}", error_text));
+    }
+
+    let buy_response = response
+        .json::<BuyCardResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    if !buy_response.success {
+        return Err(buy_response
+            .message
+            .unwrap_or_else(|| "Achat échoué".to_string()));
+    }
+
+    Ok(())
+}
