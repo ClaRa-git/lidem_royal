@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::ui::ComputedNode;
 use bevy::input::mouse::MouseWheel;
 use crate::client::network;
 use crate::ui::components::navbar::spawn_navbar;
@@ -25,8 +26,10 @@ impl Plugin for ShopPlugin {
         app.init_resource::<ShopState>()
             .init_resource::<ShopDataChannel>()
             .init_resource::<ScrollTracking>()
+            .init_resource::<HorizontalScrollTracking>()
             .init_resource::<CooksResource>()
             .init_resource::<PromoCodeState>()
+            .init_resource::<PromoCodeCursorTimer>()
             .init_resource::<BuyCooksPurchaseFlow>()
             .init_resource::<BuyCardChannel>()
             .add_event::<ShopDataEvent>()
@@ -41,13 +44,24 @@ impl Plugin for ShopPlugin {
                     handle_buy_cooks_popup,
                     buy_cooks_purchase_flow_system,
                     handle_buy_card_button,
+                    handle_promo_code_focus,
                     poll_buy_card_result,
                     handle_promo_code_input,
+                    update_promo_input_visual_state,
+                    update_promo_cursor_blink,
+                )
+                    .run_if(in_state(super::AppState::Shop)),
+            )
+            .add_systems(
+                Update,
+                (
                     handle_promo_code_button,
                     poll_shop_data,
                     handle_shop_data_loaded,
                     rebuild_shop_ui_on_data_change,
                     universal_scroll_system,
+                    horizontal_scroll_system,
+                    handle_shop_resize,
                     generate_cooks_over_time,
                     update_cooks_display,
                     save_cooks_to_database,
@@ -62,6 +76,11 @@ const TEXT_WHITE: Color = Color::srgb(1.0, 1.0, 1.0);
 const TEXT_GOLD: Color = Color::srgb(1.0, 0.85, 0.35);
 const BUTTON_ACTIVE: Color = Color::srgb(0.35, 0.65, 0.88);
 const BUTTON_INACTIVE: Color = Color::srgb(0.25, 0.30, 0.40);
+const PROMO_BG: Color = Color::srgba(0.08, 0.10, 0.14, 0.92);
+const PROMO_INPUT_BG: Color = Color::srgba(0.15, 0.15, 0.2, 0.95);
+const PROMO_INPUT_BG_FOCUS: Color = Color::srgba(0.20, 0.22, 0.30, 0.98);
+const PROMO_INPUT_BORDER: Color = Color::srgba(0.4, 0.4, 0.5, 0.9);
+const PROMO_INPUT_BORDER_FOCUS: Color = Color::srgba(0.6, 0.8, 1.0, 1.0);
 /// Vitesse du scroll tactile / drag (0.5 = moitié moins rapide, 1.0 = vitesse normale)
 const TOUCH_SCROLL_SPEED: f32 = 0.5;
 /// Vitesse du scroll molette / pavé tactile (réduire pour ralentir)
@@ -91,6 +110,9 @@ struct PromoCodeInput;
 
 #[derive(Component)]
 struct PromoCodeInputText;
+
+#[derive(Component)]
+struct PromoCodeCursor;
 
 #[derive(Component)]
 struct PromoCodeButton;
@@ -160,8 +182,21 @@ struct ScrollingList {
 #[derive(Component)]
 struct ScrollingListContent;
 
+#[derive(Component, Default)]
+struct HorizontalScrollingList {
+    position: f32,
+}
+
+#[derive(Component)]
+struct HorizontalScrollingListContent;
+
 #[derive(Resource, Default)]
 struct ScrollTracking {
+    last_position: Option<Vec2>,
+}
+
+#[derive(Resource, Default)]
+struct HorizontalScrollTracking {
     last_position: Option<Vec2>,
 }
 
@@ -178,6 +213,22 @@ struct ShopState {
 #[derive(Resource, Default)]
 struct PromoCodeState {
     input: String,
+    focused: bool,
+}
+
+#[derive(Resource)]
+struct PromoCodeCursorTimer {
+    timer: Timer,
+    visible: bool,
+}
+
+impl Default for PromoCodeCursorTimer {
+    fn default() -> Self {
+        Self {
+            timer: Timer::from_seconds(0.5, TimerMode::Repeating),
+            visible: true,
+        }
+    }
 }
 
 impl Default for ShopState {
@@ -301,8 +352,13 @@ fn update_cooks_display(
     if promo_state.is_changed() {
         for (mut text, mut color) in &mut promo_query {
             if promo_state.input.is_empty() {
-                **text = "Clique ici et tape...".to_string();
-                *color = TextColor(Color::srgb(0.5, 0.5, 0.5));
+                if promo_state.focused {
+                    **text = "".to_string();
+                    *color = TextColor(TEXT_WHITE);
+                } else {
+                    **text = "Clique ici et tape...".to_string();
+                    *color = TextColor(Color::srgb(0.5, 0.5, 0.5));
+                }
             } else {
                 **text = promo_state.input.clone();
                 *color = TextColor(TEXT_WHITE);
@@ -718,23 +774,44 @@ fn poll_buy_card_result(
 }
 
 // Système pour gérer la saisie du code promo
+fn handle_promo_code_focus(
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    interaction_query: Query<&Interaction, With<PromoCodeInput>>,
+    mut promo_state: ResMut<PromoCodeState>,
+) {
+    let is_pressed = interaction_query
+        .iter()
+        .any(|interaction| *interaction == Interaction::Pressed);
+    let is_hovered_or_pressed = interaction_query
+        .iter()
+        .any(|interaction| *interaction != Interaction::None);
+
+    if is_pressed {
+        promo_state.focused = true;
+        return;
+    }
+
+    if mouse_button.just_pressed(MouseButton::Left) && !is_hovered_or_pressed {
+        promo_state.focused = false;
+    }
+}
+
 fn handle_promo_code_input(
     mut key_events: EventReader<bevy::input::keyboard::KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut promo_state: ResMut<PromoCodeState>,
-    interaction_query: Query<&Interaction, With<PromoCodeInput>>,
+    mut cooks: ResMut<CooksResource>,
 ) {
-    // Ne traiter la saisie QUE si le champ promo est cliqué/hover
-    let is_focused = interaction_query
-        .iter()
-        .any(|interaction| *interaction != Interaction::None);
-
-    if !is_focused {
+    if !promo_state.focused {
         return;
     }
 
     if keyboard.just_pressed(KeyCode::Backspace) {
         promo_state.input.pop();
+    }
+    if keyboard.just_pressed(KeyCode::Enter) {
+        apply_promo_code(&mut promo_state, &mut cooks);
+        return;
     }
 
     for event in key_events.read() {
@@ -748,6 +825,59 @@ fn handle_promo_code_input(
                     promo_state.input.push(c);
                 }
             }
+        }
+    }
+}
+
+fn apply_promo_code(promo_state: &mut PromoCodeState, cooks: &mut CooksResource) {
+    if promo_state.input.to_lowercase() == "blangéro" ||
+       promo_state.input.to_lowercase() == "blangero" {
+        cooks.owned += 5000;
+        promo_state.input.clear();
+    } else if promo_state.input.to_lowercase() == "iamrich" {
+        cooks.owned += 10000;
+        promo_state.input.clear();
+    } else {
+        println!("❌ Code promo invalide: {}", promo_state.input);
+    }
+}
+
+fn update_promo_input_visual_state(
+    promo_state: Res<PromoCodeState>,
+    mut input_query: Query<(&mut BackgroundColor, &mut BorderColor), With<PromoCodeInput>>,
+) {
+    if !promo_state.is_changed() {
+        return;
+    }
+
+    for (mut bg, mut border) in &mut input_query {
+        if promo_state.focused {
+            *bg = BackgroundColor(PROMO_INPUT_BG_FOCUS);
+            *border = BorderColor(PROMO_INPUT_BORDER_FOCUS);
+        } else {
+            *bg = BackgroundColor(PROMO_INPUT_BG);
+            *border = BorderColor(PROMO_INPUT_BORDER);
+        }
+    }
+}
+
+fn update_promo_cursor_blink(
+    time: Res<Time>,
+    promo_state: Res<PromoCodeState>,
+    mut cursor_timer: ResMut<PromoCodeCursorTimer>,
+    mut cursor_query: Query<&mut Visibility, With<PromoCodeCursor>>,
+) {
+    cursor_timer.timer.tick(time.delta());
+
+    if cursor_timer.timer.just_finished() {
+        cursor_timer.visible = !cursor_timer.visible;
+    }
+
+    for mut visibility in &mut cursor_query {
+        if promo_state.focused && cursor_timer.visible {
+            *visibility = Visibility::Visible;
+        } else {
+            *visibility = Visibility::Hidden;
         }
     }
 }
@@ -818,7 +948,9 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 width: Val::Percent(100.0),
                 height: Val::Percent(83.0),
                 flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
                 overflow: Overflow::clip(),
+                padding: UiRect::horizontal(Val::Px(20.0)),
                 ..default()
             })
             .with_children(|parent| {
@@ -855,19 +987,31 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                     ));
                 });
 
-                // Barre de filtres avec cooks à droite
-                parent.spawn(Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(80.0),
-                    flex_shrink: 0.0,
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(12.0),
-                    padding: UiRect::all(Val::Px(10.0)),
-                    ..default()
-                })
-                .with_children(|parent| {
+                // Barre de filtres avec cooks à droite (scroll horizontal)
+                parent.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(80.0),
+                        flex_shrink: 0.0,
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    HorizontalScrollingList::default(),
+                ))
+                .with_children(|scroll| {
+                    scroll.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(12.0),
+                            padding: UiRect::all(Val::Px(10.0)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        HorizontalScrollingListContent,
+                    ))
+                    .with_children(|parent| {
                     spawn_filter_button(parent, "Tout", CardFilter::All, font.clone(), shop_state.current_filter);
                     spawn_filter_button(parent, "Troupe", CardFilter::Troop, font.clone(), shop_state.current_filter);
                     spawn_filter_button(parent, "Bâtiment", CardFilter::Building, font.clone(), shop_state.current_filter);
@@ -948,6 +1092,7 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                             ));
                         });
                     });
+                    });
                 });
 
                 // Zone de scroll
@@ -957,10 +1102,10 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                         flex_grow: 1.0,
                         overflow: Overflow::clip(),
                         padding: UiRect {
-                            left: Val::Px(30.0),
-                            right: Val::Px(30.0),
-                            top: Val::Px(10.0),
-                            bottom: Val::Px(20.0),
+                            left: Val::Px(40.0),
+                            right: Val::Px(40.0),
+                            top: Val::Px(20.0),
+                            bottom: Val::Px(30.0),
                         },
                         ..default()
                     },
@@ -971,6 +1116,7 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                         Node {
                             width: Val::Percent(100.0),
                             flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
                             ..default()
                         },
                         ScrollingListContent,
@@ -991,7 +1137,7 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                             content.spawn(Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Row,
-                                justify_content: JustifyContent::SpaceBetween,
+                                justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 margin: UiRect::bottom(Val::Px(20.0)),
                                 ..default()
@@ -1024,14 +1170,19 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                             });
 
                             // Zone code promo en bas
-                            content.spawn(Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                padding: UiRect::all(Val::Px(20.0)),
-                                margin: UiRect::top(Val::Px(30.0)),
-                                ..default()
-                            }).with_children(|promo_section| {
+                            content.spawn((
+                                Node {
+                                    width: Val::Percent(90.0),
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect::all(Val::Px(20.0)),
+                                    margin: UiRect::top(Val::Px(30.0)),
+                                    row_gap: Val::Px(12.0),
+                                    ..default()
+                                },
+                                BackgroundColor(PROMO_BG),
+                                BorderRadius::all(Val::Px(14.0)),
+                            )).with_children(|promo_section| {
                                 promo_section.spawn((
                                     Text::new("=== CODE PROMO ==="),
                                     TextFont {
@@ -1040,61 +1191,80 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                                         ..default()
                                     },
                                     TextColor(TEXT_GOLD),
-                                    Node {
-                                        margin: UiRect::bottom(Val::Px(15.0)),
-                                        ..default()
-                                    },
                                 ));
 
                                 // Conteneur pour input + bouton
                                 promo_section.spawn(Node {
+                                    width: Val::Percent(100.0),
                                     flex_direction: FlexDirection::Row,
+                                    flex_wrap: FlexWrap::Wrap,
+                                    justify_content: JustifyContent::Center,
                                     align_items: AlignItems::Center,
                                     column_gap: Val::Px(10.0),
+                                    row_gap: Val::Px(10.0),
                                     ..default()
                                 }).with_children(|row| {
                                     // Champ de saisie visuel (maintenant un Button pour être cliquable)
                                     row.spawn((
                                         Button,
                                         Node {
-                                            width: Val::Px(250.0),
+                                            width: Val::Percent(100.0),
+                                            max_width: Val::Px(320.0),
                                             height: Val::Px(45.0),
-                                            justify_content: JustifyContent::Center,
+                                            justify_content: JustifyContent::FlexStart,
                                             align_items: AlignItems::Center,
                                             padding: UiRect::horizontal(Val::Px(15.0)),
                                             border: UiRect::all(Val::Px(2.0)),
                                             ..default()
                                         },
-                                        BackgroundColor(Color::srgba(0.15, 0.15, 0.2, 0.95)),
-                                        BorderColor(Color::srgba(0.4, 0.4, 0.5, 0.9)),
+                                        BackgroundColor(PROMO_INPUT_BG),
+                                        BorderColor(PROMO_INPUT_BORDER),
                                         BorderRadius::all(Val::Px(10.0)),
                                         PromoCodeInput,
                                     )).with_children(|input_box| {
-                                        input_box.spawn((
-                                            Text::new(if promo_state.input.is_empty() {
-                                                "Clique ici et tape...".to_string()
-                                            } else {
-                                                promo_state.input.clone()
-                                            }),
-                                            TextFont {
-                                                font: font.clone(),
-                                                font_size: 16.0,
-                                                ..default()
-                                            },
-                                            TextColor(if promo_state.input.is_empty() {
-                                                Color::srgb(0.5, 0.5, 0.5)
-                                            } else {
-                                                TEXT_WHITE
-                                            }),
-                                            PromoCodeInputText,
-                                        ));
+                                        input_box.spawn(Node {
+                                            flex_direction: FlexDirection::Row,
+                                            align_items: AlignItems::Center,
+                                            ..default()
+                                        }).with_children(|row| {
+                                            row.spawn((
+                                                Text::new(if promo_state.input.is_empty() {
+                                                    "Clique ici et tape...".to_string()
+                                                } else {
+                                                    promo_state.input.clone()
+                                                }),
+                                                TextFont {
+                                                    font: font.clone(),
+                                                    font_size: 16.0,
+                                                    ..default()
+                                                },
+                                                TextColor(if promo_state.input.is_empty() {
+                                                    Color::srgb(0.5, 0.5, 0.5)
+                                                } else {
+                                                    TEXT_WHITE
+                                                }),
+                                                PromoCodeInputText,
+                                            ));
+                                            row.spawn((
+                                                Text::new("|"),
+                                                TextFont {
+                                                    font: font.clone(),
+                                                    font_size: 16.0,
+                                                    ..default()
+                                                },
+                                                TextColor(TEXT_WHITE),
+                                                PromoCodeCursor,
+                                                Visibility::Hidden,
+                                            ));
+                                        });
                                     });
 
                                     // Bouton valider
                                     row.spawn((
                                         Button,
                                         Node {
-                                            width: Val::Px(120.0),
+                                            width: Val::Percent(100.0),
+                                            max_width: Val::Px(180.0),
                                             height: Val::Px(45.0),
                                             justify_content: JustifyContent::Center,
                                             align_items: AlignItems::Center,
@@ -1128,6 +1298,7 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
 
 fn universal_scroll_system(
     mut mouse_wheel_events: EventReader<MouseWheel>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mouse_button: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
     mut cursor_evr: EventReader<CursorMoved>,
@@ -1137,8 +1308,10 @@ fn universal_scroll_system(
 ) {
     let mut scroll_delta = 0.0;
 
-    for event in mouse_wheel_events.read() {
-        scroll_delta += event.y * WHEEL_SCROLL_SPEED;
+    if !keyboard.pressed(KeyCode::ShiftLeft) && !keyboard.pressed(KeyCode::ShiftRight) {
+        for event in mouse_wheel_events.read() {
+            scroll_delta += event.y * WHEEL_SCROLL_SPEED;
+        }
     }
 
     let mut current_pos = None;
@@ -1167,6 +1340,96 @@ fn universal_scroll_system(
                 if let Ok(mut content_node) = query_content.get_mut(child) {
                     content_node.top = Val::Px(scrolling_list.position);
                 }
+            }
+        }
+    }
+}
+
+fn horizontal_scroll_system(
+    mut mouse_wheel_events: EventReader<MouseWheel>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse_button: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut cursor_evr: EventReader<CursorMoved>,
+    mut scroll_tracking: ResMut<HorizontalScrollTracking>,
+    mut query_list: Query<(&mut HorizontalScrollingList, &ComputedNode, &Children)>,
+    mut query_content: Query<(&mut Node, &ComputedNode), (With<HorizontalScrollingListContent>, Without<HorizontalScrollingList>)>,
+) {
+    let mut scroll_delta = 0.0;
+
+    for event in mouse_wheel_events.read() {
+        if event.x != 0.0 {
+            scroll_delta += event.x * WHEEL_SCROLL_SPEED;
+        } else if keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight) {
+            scroll_delta += event.y * WHEEL_SCROLL_SPEED;
+        }
+    }
+
+    let mut current_pos = None;
+    if let Some(cursor) = cursor_evr.read().last() { current_pos = Some(cursor.position); }
+    if let Some(touch) = touches.first_pressed_position() { current_pos = Some(touch); }
+
+    let is_dragging = mouse_button.pressed(MouseButton::Left) || touches.iter().next().is_some();
+
+    if is_dragging {
+        if let Some(pos) = current_pos {
+            if let Some(last) = scroll_tracking.last_position {
+                scroll_delta += (pos.x - last.x) * TOUCH_SCROLL_SPEED;
+            }
+            scroll_tracking.last_position = Some(pos);
+        }
+    } else {
+        scroll_tracking.last_position = None;
+    }
+
+    for (mut scrolling_list, container_node, children) in &mut query_list {
+        let mut content_width = 0.0;
+        for &child in children.iter() {
+            if let Ok((_, content_node)) = query_content.get_mut(child) {
+                content_width = content_node.size().x.max(content_width);
+            }
+        }
+
+        let container_width = container_node.size().x;
+        let max_scroll = (content_width - container_width).max(0.0);
+        let min_pos = -max_scroll;
+
+        if scroll_delta != 0.0 {
+            scrolling_list.position = (scrolling_list.position + scroll_delta).clamp(min_pos, 0.0);
+        } else if max_scroll <= 0.0 {
+            scrolling_list.position = 0.0;
+        } else {
+            scrolling_list.position = scrolling_list.position.clamp(min_pos, 0.0);
+        }
+
+        let center_offset = if max_scroll <= 0.0 {
+            (container_width - content_width) * 0.5
+        } else {
+            0.0
+        };
+
+        for &child in children.iter() {
+            if let Ok((mut content_node, _)) = query_content.get_mut(child) {
+                content_node.left = Val::Px(scrolling_list.position + center_offset);
+            }
+        }
+    }
+}
+
+fn handle_shop_resize(
+    mut resize_events: EventReader<bevy::window::WindowResized>,
+    mut query_list: Query<(&mut ScrollingList, &Children)>,
+    mut query_content: Query<&mut Node, (With<ScrollingListContent>, Without<ScrollingList>)>,
+) {
+    if resize_events.read().last().is_none() {
+        return;
+    }
+
+    for (mut scrolling_list, children) in &mut query_list {
+        scrolling_list.position = 0.0;
+        for &child in children.iter() {
+            if let Ok(mut content_node) = query_content.get_mut(child) {
+                content_node.top = Val::Px(0.0);
             }
         }
     }

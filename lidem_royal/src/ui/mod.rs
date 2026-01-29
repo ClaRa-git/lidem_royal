@@ -14,6 +14,16 @@ mod collection; // Collections de cartes
 pub mod card_detail; // Détail d'une carte
 
 use bevy::prelude::*;
+
+// Remplacer / étendre la définition existante de LoggedUser
+#[derive(Resource, Default, Clone)]
+pub struct LoggedUser {
+    pub id: i64,
+    pub token: String,
+    pub username: String,
+    pub avatar_path: String,
+}
+
 use arena::ArenaPlugin;
 use end_game::EndGamePlugin;
 use home::HomePlugin;
@@ -41,12 +51,6 @@ pub enum AppState {
     Navbar,
     Collection,
     CardDetail,
-}
-
-#[derive(Resource, Default)]
-pub struct LoggedUser {
-    pub username: String,
-    pub avatar_path: String,
 }
 
 pub struct UiPlugin;
