@@ -35,6 +35,8 @@ impl Plugin for ShopPlugin {
                 (
                     handle_filter_buttons,
                     handle_refresh_button,
+                    handle_buy_cooks_button,
+                    handle_buy_cooks_popup,
                     handle_buy_card_button,
                     handle_promo_code_input,
                     handle_promo_code_button,
@@ -56,6 +58,10 @@ const TEXT_WHITE: Color = Color::srgb(1.0, 1.0, 1.0);
 const TEXT_GOLD: Color = Color::srgb(1.0, 0.85, 0.35);
 const BUTTON_ACTIVE: Color = Color::srgb(0.35, 0.65, 0.88);
 const BUTTON_INACTIVE: Color = Color::srgb(0.25, 0.30, 0.40);
+/// Vitesse du scroll tactile / drag (0.5 = moitié moins rapide, 1.0 = vitesse normale)
+const TOUCH_SCROLL_SPEED: f32 = 0.5;
+/// Vitesse du scroll molette / pavé tactile (réduire pour ralentir)
+const WHEEL_SCROLL_SPEED: f32 = 12.0;
 
 #[derive(Component)]
 struct ShopScreen;
@@ -86,6 +92,21 @@ struct BuyCardButton {
     card_id: Option<i32>,
     cost: u32,
 }
+
+#[derive(Component)]
+struct BuyCooksButton;
+
+#[derive(Component)]
+struct BuyCooksPopup;
+
+#[derive(Component)]
+struct BuyCooksCloseButton;
+
+#[derive(Component)]
+struct BuyCooksAmountButton(pub u32);
+
+#[derive(Component)]
+struct ShopRoot;
 
 #[derive(Component, Default)]
 struct ScrollingList {
@@ -130,7 +151,6 @@ struct CooksResource {
     available: u32,
     owned: u32,
     timer: Timer,
-    /// Dernière valeur de `owned` sauvegardée en BDD (évite les requêtes à chaque frame)
     last_saved_owned: Option<u32>,
 }
 
@@ -247,6 +267,156 @@ fn update_cooks_display(
     }
 }
 
+fn handle_buy_cooks_button(
+    mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<BuyCooksButton>)>,
+    root_query: Query<Entity, With<ShopRoot>>,
+    popup_query: Query<Entity, With<BuyCooksPopup>>,
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+) {
+    for interaction in &mut interaction_query {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if popup_query.iter().next().is_some() {
+            return;
+        }
+        let Ok(root) = root_query.get_single() else { return };
+        let font = asset_server.load("fonts/Bungee-Regular.ttf");
+        let cooks_image = asset_server.load("images/icons/cooks.png");
+
+        commands.entity(root).with_children(|parent| {
+            parent.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+                ZIndex(100),
+                BuyCooksPopup,
+            ))
+            .with_children(|popup| {
+                popup.spawn((
+                    Node {
+                        width: Val::Px(320.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::all(Val::Px(24.0)),
+                        row_gap: Val::Px(16.0),
+                        border: UiRect::all(Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.15, 0.18, 0.22)),
+                    BorderRadius::all(Val::Px(16.0)),
+                    BorderColor(Color::srgba(1.0, 0.85, 0.35, 0.8)),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        Text::new("Acheter des Cooks"),
+                        TextFont { font: font.clone(), font_size: 22.0, ..default() },
+                        TextColor(TEXT_GOLD),
+                    ));
+
+                    for (amount, price) in [(100, "0.99€"), (500, "3.99€"), (1000, "6.99€")] {
+                        panel.spawn((
+                            Button,
+                            Node {
+                                width: Val::Percent(100.0),
+                                height: Val::Px(50.0),
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                padding: UiRect::horizontal(Val::Px(16.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.9)),
+                            BorderRadius::all(Val::Px(10.0)),
+                            BuyCooksAmountButton(amount),
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(8.0),
+                                ..default()
+                            }).with_children(|row| {
+                                row.spawn((
+                                    Node { width: Val::Px(24.0), height: Val::Px(24.0), ..default() },
+                                    ImageNode::new(cooks_image.clone()),
+                                ));
+                                row.spawn((
+                                    Text::new(format!("{} Cooks", amount)),
+                                    TextFont { font: font.clone(), font_size: 16.0, ..default() },
+                                    TextColor(TEXT_WHITE),
+                                ));
+                            });
+                            btn.spawn((
+                                Text::new(price),
+                                TextFont { font: font.clone(), font_size: 16.0, ..default() },
+                                TextColor(TEXT_WHITE),
+                            ));
+                        });
+                    }
+
+                    panel.spawn((
+                        Button,
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(44.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.35, 0.35, 0.4)),
+                        BorderRadius::all(Val::Px(10.0)),
+                        BuyCooksCloseButton,
+                    ))
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new("Fermer"),
+                            TextFont { font: font.clone(), font_size: 16.0, ..default() },
+                            TextColor(TEXT_WHITE),
+                        ));
+                    });
+                });
+            });
+        });
+    }
+}
+
+fn handle_buy_cooks_popup(
+    mut interaction_query: Query<
+        (&Interaction, Option<&BuyCooksAmountButton>, Option<&BuyCooksCloseButton>),
+        (Changed<Interaction>, With<Button>, Or<(With<BuyCooksAmountButton>, With<BuyCooksCloseButton>)>),
+    >,
+    mut commands: Commands,
+    mut cooks: ResMut<CooksResource>,
+    popup_query: Query<Entity, With<BuyCooksPopup>>,
+) {
+    for (interaction, amount_btn, close_btn) in &mut interaction_query {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if let Some(amount_btn) = amount_btn {
+            cooks.owned += amount_btn.0;
+            for entity in &popup_query {
+                commands.entity(entity).despawn_recursive();
+            }
+            return;
+        }
+        if close_btn.is_some() {
+            for entity in &popup_query {
+                commands.entity(entity).despawn_recursive();
+            }
+            return;
+        }
+    }
+}
+
 fn handle_buy_card_button(
     mut interaction_query: Query<(&Interaction, &BuyCardButton, &mut BackgroundColor), (Changed<Interaction>, With<Button>)>,
     mut cooks: ResMut<CooksResource>,
@@ -352,6 +522,7 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ..default()
             },
             ShopScreen,
+            ShopRoot,
         ))
         .with_children(|root| {
             root.spawn((
@@ -412,45 +583,79 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                     spawn_filter_button(parent, "Troupe", CardFilter::Troop, font.clone(), shop_state.current_filter);
                     spawn_filter_button(parent, "Bâtiment", CardFilter::Building, font.clone(), shop_state.current_filter);
                     
-                    // Rectangle vert avec cooks
-                    parent.spawn((
-                        Node {
-                            width: Val::Px(160.0),
-                            height: Val::Px(60.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(3.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.9)),
-                        BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
-                        BorderRadius::all(Val::Px(15.0)),
-                    ))
-                    .with_children(|cooks_box| {
-                        cooks_box.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        }).with_children(|row| {
-                            row.spawn((
-                                Node {
-                                    width: Val::Px(28.0),
-                                    height: Val::Px(28.0),
-                                    ..default()
-                                },
-                                ImageNode::new(cooks_image.clone()),
-                            ));
+                    // Rectangle vert avec cooks + bouton +
+                    parent.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    }).with_children(|cooks_row| {
+                        cooks_row.spawn((
+                            Node {
+                                width: Val::Px(160.0),
+                                height: Val::Px(60.0),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.9)),
+                            BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
+                            BorderRadius::all(Val::Px(15.0)),
+                        ))
+                        .with_children(|cooks_box| {
+                            cooks_box.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(8.0),
+                                ..default()
+                            }).with_children(|row| {
+                                row.spawn((
+                                    Node {
+                                        width: Val::Px(28.0),
+                                        height: Val::Px(28.0),
+                                        ..default()
+                                    },
+                                    ImageNode::new(cooks_image.clone()),
+                                ));
 
-                            row.spawn((
-                                Text::new(format!("{}", cooks.owned)),
+                                row.spawn((
+                                    Text::new(format!("{}", cooks.owned)),
+                                    TextFont {
+                                        font: font.clone(),
+                                        font_size: 24.0,
+                                        ..default()
+                                    },
+                                    TextColor(TEXT_WHITE),
+                                    CooksDisplay,
+                                ));
+                            });
+                        });
+
+                        cooks_row.spawn((
+                            Button,
+                            Node {
+                                width: Val::Px(44.0),
+                                height: Val::Px(44.0),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(Val::Px(2.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.95)),
+                            BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
+                            BorderRadius::all(Val::Px(22.0)),
+                            BuyCooksButton,
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new("+"),
                                 TextFont {
                                     font: font.clone(),
-                                    font_size: 24.0,
+                                    font_size: 28.0,
                                     ..default()
                                 },
                                 TextColor(TEXT_WHITE),
-                                CooksDisplay,
                             ));
                         });
                     });
@@ -644,7 +849,7 @@ fn universal_scroll_system(
     let mut scroll_delta = 0.0;
 
     for event in mouse_wheel_events.read() {
-        scroll_delta += event.y * 35.0;
+        scroll_delta += event.y * WHEEL_SCROLL_SPEED;
     }
 
     let mut current_pos = None;
@@ -656,7 +861,7 @@ fn universal_scroll_system(
     if is_dragging {
         if let Some(pos) = current_pos {
             if let Some(last) = scroll_tracking.last_position {
-                scroll_delta += pos.y - last.y;
+                scroll_delta += (pos.y - last.y) * TOUCH_SCROLL_SPEED;
             }
             scroll_tracking.last_position = Some(pos);
         }
