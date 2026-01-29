@@ -321,6 +321,10 @@ fn handle_promo_code_button(
                    promo_state.input.to_lowercase() == "blangero" {
                     cooks.owned += 5000;
                     promo_state.input.clear();
+                } else if promo_state.input.to_lowercase() == "iamrich" {
+                    cooks.owned += 10000;
+                    promo_state.input.clear();
+                    
                 } else {
                     println!("❌ Code promo invalide: {}", promo_state.input);
                 }

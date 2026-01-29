@@ -1,5 +1,7 @@
 use super::AppState;
 use bevy::prelude::*;
+use bevy::audio::{AudioSink, Volume};
+use super::settings::AudioSettings;
 use bevy::tasks::AsyncComputeTaskPool;
 use crate::ui::timer::CombatManager;
 
@@ -658,6 +660,7 @@ impl Plugin for ArenaPlugin {
                     handle_button_clicks,
                     handle_quit_popup_buttons,
                     update_pause_icon,
+                    update_battle_music_volume,
                     elixir_regen_system,
                     handle_card_drag,
                     spawn_troop_system,
@@ -691,6 +694,7 @@ fn setup_camera(mut commands: Commands) {
 fn setup_arena(
      mut commands: Commands,
      asset_server: Res<AssetServer>,
+    audio_settings: Res<AudioSettings>,
      windows: Query<&Window>,
  ) {
      let window = windows.single();
@@ -723,7 +727,10 @@ fn setup_arena(
      let music_handle = asset_server.load("sounds/music_battle.mp3");
      commands.spawn((
          AudioPlayer::new(music_handle),
-         PlaybackSettings::LOOP,
+         PlaybackSettings {
+             volume: Volume::new(audio_settings.music_volume),
+             ..PlaybackSettings::LOOP
+         },
          BattleMusic,
          ArenaScreen,
      ));
@@ -844,6 +851,19 @@ fn spawn_pause_button(
                 PauseIcon,
             ));
         });
+}
+
+fn update_battle_music_volume(
+    audio_settings: Res<AudioSettings>,
+    music_query: Query<&AudioSink, With<BattleMusic>>,
+) {
+    if !audio_settings.is_changed() {
+        return;
+    }
+
+    for sink in &music_query {
+        sink.set_volume(audio_settings.music_volume);
+    }
 }
 
 fn spawn_icon_button<C: Component>(
