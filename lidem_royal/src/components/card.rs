@@ -1,5 +1,22 @@
 use bevy::prelude::*;
-use bevy::time::Timer;
+use bevy::time::{Timer, TimerMode};
+
+/// Component for a card displayed in collections/UI
+/// Contains only the card_id - data is fetched from GameData cache
+#[derive(Component, Clone)]
+pub struct CardComponent {
+    /// The ID of the card in the database
+    pub card_id: i64,
+    /// Whether this card is owned by the user
+    pub is_owned: bool,
+}
+
+impl CardComponent {
+    /// Create a new CardComponent with the given card ID
+    pub fn new(card_id: i64, is_owned: bool) -> Self {
+        Self { card_id, is_owned }
+    }
+}
 
 #[derive(Component, Debug)]
 pub struct DeckCard {

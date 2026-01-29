@@ -3,8 +3,16 @@ use crate::database::DbPool;
 
 #[derive(Debug, FromRow)]
 struct SessionRow {
+    user_id: i64,
     username: String,
     expires_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Session data returned from verification
+#[derive(Debug, Clone)]
+pub struct SessionData {
+    pub user_id: i64,
+    pub username: String,
 }
 
 /// Create a new session for a user
@@ -27,10 +35,10 @@ pub async fn create_session(
     Ok(token)
 }
 
-/// Verify a session token and return the username if valid
-pub async fn verify_session(pool: &DbPool, token: &str) -> Result<Option<String>, sqlx::Error> {
+/// Verify a session token and return the session data if valid
+pub async fn verify_session(pool: &DbPool, token: &str) -> Result<Option<SessionData>, sqlx::Error> {
     let row = sqlx::query_as::<_, SessionRow>(
-        "SELECT username, expires_at FROM sessions WHERE token = ?",
+        "SELECT user_id, username, expires_at FROM sessions WHERE token = ?",
     )
     .bind(token)
     .fetch_optional(pool.as_ref())
@@ -39,7 +47,10 @@ pub async fn verify_session(pool: &DbPool, token: &str) -> Result<Option<String>
     if let Some(session) = row {
         // Check if session is not expired
         if session.expires_at > chrono::Utc::now() {
-            return Ok(Some(session.username));
+            return Ok(Some(SessionData {
+                user_id: session.user_id,
+                username: session.username,
+            }));
         }
     }
 

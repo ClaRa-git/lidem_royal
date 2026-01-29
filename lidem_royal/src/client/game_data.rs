@@ -28,6 +28,16 @@ impl GameData {
     pub fn is_loaded(&self) -> bool {
         self.cache.is_loaded()
     }
+
+    /// Load user's cards into the cache
+    pub async fn load_user_cards(&mut self, token: &str) -> Result<(), String> {
+        self.cache.load_user_cards(token).await
+    }
+
+    /// Clear user data (for logout)
+    pub fn clear_user_data(&mut self) {
+        self.cache.clear_user_cards();
+    }
 }
 
 impl Default for GameData {

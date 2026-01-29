@@ -492,7 +492,6 @@ pub async fn fetch_all_arenas() -> Result<Vec<Arena>, String> {
 
 // TODO: Add when server endpoints are ready
 // pub async fn fetch_user_profile(token: &str) -> Result<UserProfile, String>
-// pub async fn fetch_user_cards(token: &str) -> Result<Vec<UserCard>, String>
 // pub async fn fetch_user_decks(token: &str) -> Result<Vec<Deck>, String>
 // pub async fn create_deck(token: &str, label: &str) -> Result<i64, String>
 // pub async fn update_deck(token: &str, deck_id: i64, cards: Vec<i64>) -> Result<(), String>
@@ -585,4 +584,42 @@ pub async fn update_user_cooks(token: String, cooks: u32) -> Result<(), String> 
         let error_text = response.text().await.unwrap_or_default();
         Err(format!("Erreur {}: {}", status, error_text))
     }
+}
+
+// ============================================================================
+// User Cards API
+// ============================================================================
+
+#[derive(Serialize)]
+struct UserCardsRequest {
+    token: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct UserCardsResponse {
+    pub success: bool,
+    pub owned_card_ids: Vec<i64>,
+    pub message: Option<String>,
+}
+
+/// Récupère les IDs des cartes possédées par l'utilisateur
+pub async fn fetch_user_card_ids(token: &str) -> Result<UserCardsResponse, String> {
+    let client = get_client();
+    let response = client
+        .post(format!("{}/user/cards", SERVER_URL))
+        .json(&UserCardsRequest { token: token.to_string() })
+        .send()
+        .await
+        .map_err(|e| format!("Erreur réseau: {}", e))?;
+
+    if !response.status().is_success() {
+        return Err(format!("Server error: {}", response.status()));
+    }
+
+    let user_cards_response = response
+        .json::<UserCardsResponse>()
+        .await
+        .map_err(|e| format!("Erreur parsing: {}", e))?;
+
+    Ok(user_cards_response)
 }
