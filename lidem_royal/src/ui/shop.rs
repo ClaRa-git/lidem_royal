@@ -28,6 +28,7 @@ impl Plugin for ShopPlugin {
             .init_resource::<CooksResource>()
             .init_resource::<PromoCodeState>()
             .init_resource::<BuyCooksPurchaseFlow>()
+            .init_resource::<BuyCardChannel>()
             .add_event::<ShopDataEvent>()
             .add_systems(Startup, load_cooks_from_database)
             .add_systems(OnEnter(super::AppState::Shop), (setup_shop_ui, load_shop_data))
@@ -40,6 +41,7 @@ impl Plugin for ShopPlugin {
                     handle_buy_cooks_popup,
                     buy_cooks_purchase_flow_system,
                     handle_buy_card_button,
+                    poll_buy_card_result,
                     handle_promo_code_input,
                     handle_promo_code_button,
                     poll_shop_data,
@@ -95,7 +97,7 @@ struct PromoCodeButton;
 
 #[derive(Component)]
 struct BuyCardButton {
-    card_id: Option<i32>,
+    card_id: Option<i64>,
     cost: u32,
 }
 
@@ -123,6 +125,26 @@ struct BuyCooksValidationPopup;
 #[derive(Resource, Default)]
 struct BuyCooksPurchaseFlow {
     phase: Option<PurchasePhase>,
+}
+
+#[derive(Resource)]
+struct BuyCardChannel {
+    sender: Sender<BuyCardResult>,
+    receiver: Receiver<BuyCardResult>,
+}
+
+impl Default for BuyCardChannel {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self { sender, receiver }
+    }
+}
+
+struct BuyCardResult {
+    success: bool,
+    card_id: i64,
+    cost: u32,
+    error: Option<String>,
 }
 
 enum PurchasePhase {
@@ -618,17 +640,44 @@ fn buy_cooks_purchase_flow_system(
 
 fn handle_buy_card_button(
     mut interaction_query: Query<(&Interaction, &BuyCardButton, &mut BackgroundColor), (Changed<Interaction>, With<Button>)>,
-    mut cooks: ResMut<CooksResource>,
+    buy_card_channel: Res<BuyCardChannel>,
+    cooks: Res<CooksResource>,
 ) {
     for (interaction, buy_button, mut color) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
-                if cooks.owned >= buy_button.cost {
-                    cooks.owned -= buy_button.cost;
-                    println!("✅ Carte achetée pour {} cooks! Reste: {}", buy_button.cost, cooks.owned);
-                    // TODO: Ajouter la carte à l'inventaire du joueur
-                } else {
+                if cooks.owned < buy_button.cost {
                     println!("❌ Pas assez de cooks! Besoin: {}, Possédé: {}", buy_button.cost, cooks.owned);
+                    *color = BackgroundColor(Color::srgba(0.25, 0.55, 0.78, 0.95));
+                    continue;
+                }
+                if let Some(card_id) = buy_button.card_id {
+                    if crate::client::session::load_token().is_none() {
+                        println!("❌ Connectez-vous pour acheter une carte");
+                        *color = BackgroundColor(Color::srgba(0.25, 0.55, 0.78, 0.95));
+                        continue;
+                    }
+                    let token = crate::client::session::load_token().unwrap();
+                    let cost = buy_button.cost;
+                    let sender = buy_card_channel.sender.clone();
+                    let rt = get_runtime();
+                    rt.spawn(async move {
+                        let result = match network::buy_card(&token, card_id, cost).await {
+                            Ok(()) => BuyCardResult {
+                                success: true,
+                                card_id,
+                                cost,
+                                error: None,
+                            },
+                            Err(e) => BuyCardResult {
+                                success: false,
+                                card_id,
+                                cost,
+                                error: Some(e),
+                            },
+                        };
+                        let _ = sender.send(result);
+                    });
                 }
                 *color = BackgroundColor(Color::srgba(0.25, 0.55, 0.78, 0.95));
             }
@@ -638,6 +687,20 @@ fn handle_buy_card_button(
             Interaction::None => {
                 *color = BackgroundColor(Color::srgba(0.35, 0.65, 0.88, 0.95));
             }
+        }
+    }
+}
+
+fn poll_buy_card_result(
+    buy_card_channel: Res<BuyCardChannel>,
+    mut cooks: ResMut<CooksResource>,
+) {
+    while let Ok(result) = buy_card_channel.receiver.try_recv() {
+        if result.success {
+            cooks.owned = cooks.owned.saturating_sub(result.cost);
+            println!("✅ Carte achetée! Reste: {} cooks. La carte est débloquée dans votre collection.", cooks.owned);
+        } else {
+            println!("❌ Achat échoué: {}", result.error.unwrap_or_default());
         }
     }
 }
@@ -1245,7 +1308,7 @@ fn spawn_card_item(parent: &mut ChildBuilder, card: &network::Card, asset_server
                 BorderColor(Color::srgba(1.0, 0.85, 0.35, 1.0)),
                 BorderRadius::all(Val::Px(12.0)),
                 BuyCardButton {
-                    card_id: Some(card.id as i32),
+                    card_id: Some(card.id),
                     cost,
                 },
             ))
