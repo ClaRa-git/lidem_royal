@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use crate::components::{card::DeckCard, elixir::{ElixirBar, ElixirText}, game::{Deck, Hand}};
+use crate::client::game_data::GameData;
 use bevy::hierarchy::Parent;
 use crate::ui::arena::ArenaScreen;
 
@@ -54,8 +55,25 @@ impl CardData {
 #[derive(Component)]
 pub struct CooldownOverlay;
 
-pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let cards = CardData::get_test_cards();
+pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>, game_data: Option<Res<GameData>>) {
+    // Prefer server-provided cards (from cache) when available
+    let cards: Vec<CardData> = if let Some(game_data) = game_data.as_ref() {
+        if game_data.is_loaded() {
+            game_data.cache().get_owned_cards()
+                .into_iter()
+                .map(|c| CardData {
+                    id: c.id as usize,
+                    name: c.label.clone(),
+                    cost: c.elixir_cost as f32,
+                    troop_id: c.icon_path.clone().unwrap_or_else(|| c.label.to_lowercase().replace(' ', "_")),
+                })
+                .collect()
+        } else {
+            CardData::get_test_cards()
+        }
+    } else {
+        CardData::get_test_cards()
+    };
 
     // Parent container for the deck
     commands
@@ -185,8 +203,19 @@ pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
 
     // Initialize Deck and Hand resources so game systems can access them
     // Create a deck with one card per image and an initial hand of up to 4 cards
-    let cards_list = CardData::get_test_cards();
-    let mut all_cards: Vec<DeckCard> = cards_list.iter().map(|c| DeckCard::new(c.id)).collect();
+    let cards_list = if let Some(game_data) = game_data.as_ref() {
+        if game_data.is_loaded() {
+            game_data.cache().get_all_cards()
+                .iter()
+                .map(|c| DeckCard::new(c.id as usize))
+                .collect()
+        } else {
+            CardData::get_test_cards().iter().map(|c| DeckCard::new(c.id)).collect()
+        }
+    } else {
+        CardData::get_test_cards().iter().map(|c| DeckCard::new(c.id)).collect()
+    };
+    let mut all_cards: Vec<DeckCard> = cards_list;
 
     // Draw first 4 cards into hand and keep the rest in the deck
     let mut hand_cards: Vec<DeckCard> = Vec::new();
@@ -292,6 +321,7 @@ pub fn deck_cooldown_system(
     asset_server: Res<AssetServer>,
     mut overlays: Query<(&Parent, &mut Node, &mut Visibility, &mut BackgroundColor), With<CooldownOverlay>>,
     elixir_query: Query<&ElixirBar>,
+    game_data: Option<Res<GameData>>,
 ) {
     // get current elixir value from the single ElixirBar component if it exists
     let elixir_current = if let Ok(elixir) = elixir_query.get_single() {
@@ -319,7 +349,24 @@ pub fn deck_cooldown_system(
                         card.blocked_until_elixir = None;
                         // reset overlay color
                         *bg = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6));
-                        let cards_list = CardData::get_test_cards();
+                        let cards_list: Vec<CardData> = if let Some(game_data) = game_data.as_ref() {
+                            if game_data.is_loaded() {
+                                game_data.cache().get_all_cards()
+                                    .iter()
+                                    .map(|c| CardData {
+                                        id: c.id as usize,
+                                        name: c.label.clone(),
+                                        cost: c.elixir_cost as f32,
+                                        troop_id: c.icon_path.clone().unwrap_or_else(|| c.label.to_lowercase().replace(' ', "_")),
+                                    })
+                                    .collect()
+                            } else {
+                                CardData::get_test_cards()
+                            }
+                        } else {
+                            CardData::get_test_cards()
+                        };
+
                         let new_idx = fastrand::usize(..cards_list.len());
                         let new_card = &cards_list[new_idx];
                         card.id = new_card.id;
