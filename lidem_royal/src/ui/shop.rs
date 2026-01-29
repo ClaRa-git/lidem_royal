@@ -35,7 +35,6 @@ impl Plugin for ShopPlugin {
                 (
                     handle_filter_buttons,
                     handle_refresh_button,
-                    handle_claim_cooks_button,
                     handle_buy_card_button,
                     handle_promo_code_input,
                     handle_promo_code_button,
@@ -131,6 +130,8 @@ struct CooksResource {
     available: u32,
     owned: u32,
     timer: Timer,
+    /// Dernière valeur de `owned` sauvegardée en BDD (évite les requêtes à chaque frame)
+    last_saved_owned: Option<u32>,
 }
 
 impl Default for CooksResource {
@@ -139,6 +140,7 @@ impl Default for CooksResource {
             available: 0,
             owned: 100,
             timer: Timer::from_seconds(60.0, TimerMode::Repeating),
+            last_saved_owned: None,
         }
     }
 }
@@ -174,7 +176,7 @@ fn load_cooks_from_database(mut cooks: ResMut<CooksResource>) {
             match network::get_user_cooks(token).await {
                 Ok(user_cooks) => {
                     cooks.owned = user_cooks;
-                    println!("✅ Cooks chargés depuis la BDD: {}", cooks.owned);
+                    cooks.last_saved_owned = Some(user_cooks);
                 }
                 Err(e) => {
                     println!("❌ Erreur lors du chargement des cooks: {}", e);
@@ -184,16 +186,19 @@ fn load_cooks_from_database(mut cooks: ResMut<CooksResource>) {
     }
 }
 
-// Sauvegarder les cooks dans la base de données quand ils changent
-fn save_cooks_to_database(cooks: Res<CooksResource>) {
-    if cooks.is_changed() {
+// Sauvegarder les cooks dans la base de données uniquement quand `owned` change réellement
+fn save_cooks_to_database(mut cooks: ResMut<CooksResource>) {
+    let owned = cooks.owned;
+    // Ne sauvegarder que si on a déjà chargé depuis la BDD et que owned a changé
+    let should_save = cooks.last_saved_owned.is_some() && cooks.last_saved_owned != Some(owned);
+
+    if should_save {
         if let Some(token) = crate::client::session::load_token() {
-            let owned = cooks.owned;
+            cooks.last_saved_owned = Some(owned);
             let rt = get_runtime();
             rt.spawn(async move {
                 match network::update_user_cooks(token, owned).await {
                     Ok(_) => {
-                        println!("✅ Cooks sauvegardés dans la BDD: {}", owned);
                     }
                     Err(e) => {
                         println!("❌ Erreur lors de la sauvegarde des cooks: {}", e);
@@ -209,7 +214,6 @@ fn generate_cooks_over_time(time: Res<Time>, mut cooks: ResMut<CooksResource>) {
 
     if cooks.timer.just_finished() {
         cooks.available += 1;
-        println!("🍪 +1 Cooks disponible! Total à récupérer: {}", cooks.available);
     }
 }
 
@@ -238,30 +242,6 @@ fn update_cooks_display(
             } else {
                 **text = promo_state.input.clone();
                 *color = TextColor(TEXT_WHITE);
-            }
-        }
-    }
-}
-
-fn handle_claim_cooks_button(
-    mut interaction_query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<ClaimCooksButton>)>,
-    mut cooks: ResMut<CooksResource>,
-) {
-    for (interaction, mut color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                if cooks.available > 0 {
-                    cooks.owned += cooks.available;
-                    println!("✅ Récupéré {} cooks! Total: {}", cooks.available, cooks.owned);
-                    cooks.available = 0;
-                }
-                *color = BackgroundColor(Color::srgba(0.2, 0.5, 0.2, 0.9));
-            }
-            Interaction::Hovered => {
-                *color = BackgroundColor(Color::srgba(0.3, 0.8, 0.4, 0.95));
-            }
-            Interaction::None => {
-                *color = BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.9));
             }
         }
     }
@@ -340,8 +320,11 @@ fn handle_promo_code_button(
                 if promo_state.input.to_lowercase() == "blangéro" ||
                    promo_state.input.to_lowercase() == "blangero" {
                     cooks.owned += 5000;
-                    println!("🎉 Code promo valide! +5000 cooks! Total: {}", cooks.owned);
                     promo_state.input.clear();
+                } else if promo_state.input.to_lowercase() == "iamrich" {
+                    cooks.owned += 10000;
+                    promo_state.input.clear();
+                    
                 } else {
                     println!("❌ Code promo invalide: {}", promo_state.input);
                 }
@@ -532,72 +515,8 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                                     },
                                     TextColor(TEXT_GOLD),
                                 ));
-
-                                // Cooks disponibles + bouton récupérer
-                                header_row.spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(15.0),
-                                    ..default()
-                                }).with_children(|right_side| {
-                                    // Affichage cooks disponibles
-                                    right_side.spawn(Node {
-                                        flex_direction: FlexDirection::Row,
-                                        align_items: AlignItems::Center,
-                                        column_gap: Val::Px(6.0),
-                                        ..default()
-                                    }).with_children(|row| {
-                                        row.spawn((
-                                            Node {
-                                                width: Val::Px(20.0),
-                                                height: Val::Px(20.0),
-                                                ..default()
-                                            },
-                                            ImageNode::new(cooks_image.clone()),
-                                        ));
-
-                                        row.spawn((
-                                            Text::new(format!("{}", cooks.available)),
-                                            TextFont {
-                                                font: font.clone(),
-                                                font_size: 18.0,
-                                                ..default()
-                                            },
-                                            TextColor(TEXT_GOLD),
-                                            CooksAvailableDisplay,
-                                        ));
-                                    });
-
-                                    // Bouton Récupérer
-                                    right_side.spawn((
-                                        Button,
-                                        Node {
-                                            width: Val::Px(100.0),
-                                            height: Val::Px(35.0),
-                                            justify_content: JustifyContent::Center,
-                                            align_items: AlignItems::Center,
-                                            border: UiRect::all(Val::Px(2.0)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgba(0.2, 0.7, 0.3, 0.9)),
-                                        BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
-                                        BorderRadius::all(Val::Px(10.0)),
-                                        ClaimCooksButton,
-                                    ))
-                                    .with_children(|btn| {
-                                        btn.spawn((
-                                            Text::new("Récupérer"),
-                                            TextFont {
-                                                font: font.clone(),
-                                                font_size: 14.0,
-                                                ..default()
-                                            },
-                                            TextColor(TEXT_WHITE),
-                                        ));
-                                    });
-                                });
                             });
-                            
+
                             content.spawn(Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Row,

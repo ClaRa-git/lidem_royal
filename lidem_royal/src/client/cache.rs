@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use super::network::{Card, Arena, fetch_all_cards, fetch_all_arenas};
+use std::collections::{HashMap, HashSet};
+use super::network::{Card, Arena, fetch_all_cards, fetch_all_arenas, fetch_user_card_ids};
 
 /// Game data cache - stores static data loaded at startup
 #[derive(Debug, Default)]
@@ -12,6 +12,8 @@ pub struct GameCache {
     arenas_by_id: HashMap<i64, Arena>,
     /// All arenas as a list
     arenas: Vec<Arena>,
+    /// IDs of cards owned by the user
+    owned_card_ids: HashSet<i64>,
     /// Cache loaded flag
     is_loaded: bool,
 }
@@ -95,5 +97,65 @@ impl GameCache {
             .iter()
             .filter(|a| trophies >= a.required_trophies)
             .max_by_key(|a| a.required_trophies)
+    }
+
+    // ============================================================================
+    // User Cards Methods
+    // ============================================================================
+
+    /// Load user's owned card IDs from server
+    pub async fn load_user_cards(&mut self, token: &str) -> Result<(), String> {
+        println!("Loading user cards from server...");
+
+        let response = fetch_user_card_ids(token).await?;
+        
+        if !response.success {
+            return Err(response.message.unwrap_or_else(|| "Erreur inconnue".to_string()));
+        }
+
+        self.owned_card_ids = response.owned_card_ids.into_iter().collect();
+        println!("✓ Loaded {} owned cards", self.owned_card_ids.len());
+
+        Ok(())
+    }
+
+    /// Check if user owns a specific card
+    pub fn user_owns_card(&self, card_id: i64) -> bool {
+        self.owned_card_ids.contains(&card_id)
+    }
+
+    /// Get IDs of cards owned by user
+    pub fn get_owned_card_ids(&self) -> Vec<i64> {
+        self.owned_card_ids.iter().copied().collect()
+    }
+
+    /// Get IDs of cards NOT owned by user
+    pub fn get_unowned_card_ids(&self) -> Vec<i64> {
+        self.cards
+            .iter()
+            .filter(|c| !self.owned_card_ids.contains(&c.id))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Get all owned cards (full data)
+    pub fn get_owned_cards(&self) -> Vec<&Card> {
+        self.cards
+            .iter()
+            .filter(|c| self.owned_card_ids.contains(&c.id))
+            .collect()
+    }
+
+    /// Get all unowned cards (full data)
+    pub fn get_unowned_cards(&self) -> Vec<&Card> {
+        self.cards
+            .iter()
+            .filter(|c| !self.owned_card_ids.contains(&c.id))
+            .collect()
+    }
+
+    /// Clear user card data (for logout)
+    pub fn clear_user_cards(&mut self) {
+        self.owned_card_ids.clear();
     }
 }

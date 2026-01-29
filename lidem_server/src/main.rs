@@ -190,6 +190,19 @@ fn default_limit() -> i64 {
     10
 }
 
+// User cards request/response structs
+#[derive(Deserialize)]
+struct UserCardsRequest {
+    token: String,
+}
+
+#[derive(Serialize)]
+struct UserCardsResponse {
+    success: bool,
+    owned_card_ids: Vec<i64>,
+    message: Option<String>,
+}
+
 #[tokio::main]
 async fn main() {
     // Charger les variables d'environnement depuis .env
@@ -223,6 +236,7 @@ async fn main() {
         // Audio settings routes
         .route("/user/audio_settings", post(get_audio_settings))
         .route("/user/audio_settings/update", post(update_audio_settings))
+        .route("/user/cards", post(get_user_cards))
         // Game data routes (for client cache)
         .route("/cards", get(get_cards))
         .route("/arenas", get(get_arenas))
@@ -411,13 +425,13 @@ async fn extract_user_id(
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Vérifier la session
-    let username = services::session_service::verify_session(&state.db, token)
+    let session_data = services::session_service::verify_session(&state.db, token)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Récupérer l'utilisateur
-    let user = services::user_service::get_user_by_username(&state.db, &username)
+    let user = services::user_service::get_user_by_username(&state.db, &session_data.username)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -514,8 +528,8 @@ async fn verify_session(
     Json(payload): Json<VerifySessionRequest>,
 ) -> impl IntoResponse {
     match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => {
-            let icon_url = match services::user_service::get_user_by_username(&state.db, &username).await {
+        Ok(Some(session_data)) => {
+            let icon_url = match services::user_service::get_user_by_username(&state.db, &session_data.username).await {
                 Ok(Some(user)) => user.icon_url,
                 _ => None,
             };
@@ -524,7 +538,7 @@ async fn verify_session(
                 StatusCode::OK,
                 Json(VerifySessionResponse {
                     success: true,
-                    username: Some(username),
+                    username: Some(session_data.username),
                     icon_url,
                 }),
             )
@@ -613,8 +627,8 @@ async fn set_avatar_preset(
         );
     }
 
-    let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+    let session = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(s)) => s,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -637,7 +651,7 @@ async fn set_avatar_preset(
         }
     };
 
-    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+    let user = match services::user_service::get_user_by_username(&state.db, &session.username).await {
         Ok(Some(user)) => user,
         Ok(None) => {
             return (
@@ -691,7 +705,7 @@ async fn upload_avatar(
 
     // Verify session
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -862,7 +876,7 @@ async fn change_password(
     }
 
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -971,7 +985,7 @@ async fn change_username(
     }
 
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -994,7 +1008,7 @@ async fn change_username(
 
     // Vérifier si le nouveau pseudo est déjà pris
     if let Ok(Some(_)) = services::user_service::get_user_by_username(&state.db, new_username).await {
-        if new_username != username {
+        if new_username != username.as_str() {
             return (
                 StatusCode::CONFLICT,
                 Json(ChangeUsernameResponse {
@@ -1068,18 +1082,24 @@ async fn get_cards(
     State(state): State<AppState>,
     Query(query): Query<CardQuery>,
 ) -> impl IntoResponse {
-    let result = if let Some(card_type) = query.card_type {
-        services::card_service::get_cards_by_type(&state.db, &card_type).await
+    let result = if let Some(ref card_type) = query.card_type {
+        services::card_service::get_cards_by_type(&state.db, card_type).await
     } else {
         services::card_service::get_all_cards(&state.db).await
     };
     
     match result {
-        Ok(cards) => (StatusCode::OK, Json(cards)),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(Vec::new()),
-        ),
+        Ok(cards) => {
+            println!("✓ GET /cards: {} cartes trouvées (filter: {:?})", cards.len(), query.card_type);
+            (StatusCode::OK, Json(cards))
+        }
+        Err(e) => {
+            eprintln!("✗ GET /cards erreur: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(Vec::new()),
+            )
+        }
     }
 }
 
@@ -1090,6 +1110,57 @@ async fn get_arenas(State(state): State<AppState>) -> impl IntoResponse {
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(Vec::new()),
+        ),
+    }
+}
+
+/// Route POST /user/cards - Fetch user's owned card IDs
+async fn get_user_cards(
+    State(state): State<AppState>,
+    Json(payload): Json<UserCardsRequest>,
+) -> impl IntoResponse {
+    // Vérifier la session
+    let session = match services::session_service::verify_session(&state.db, &payload.token).await {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(UserCardsResponse {
+                    success: false,
+                    owned_card_ids: vec![],
+                    message: Some("Session invalide".to_string()),
+                }),
+            );
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(UserCardsResponse {
+                    success: false,
+                    owned_card_ids: vec![],
+                    message: Some("Erreur serveur".to_string()),
+                }),
+            );
+        }
+    };
+
+    // Récupérer les IDs des cartes de l'utilisateur
+    match services::card_service::get_user_card_ids(&state.db, session.user_id).await {
+        Ok(card_ids) => (
+            StatusCode::OK,
+            Json(UserCardsResponse {
+                success: true,
+                owned_card_ids: card_ids,
+                message: None,
+            }),
+        ),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UserCardsResponse {
+                success: false,
+                owned_card_ids: vec![],
+                message: Some("Erreur lors de la récupération des cartes".to_string()),
+            }),
         ),
     }
 }
@@ -1408,7 +1479,7 @@ async fn get_audio_settings(
 ) -> impl IntoResponse {
     // Verify session and get username
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -1484,7 +1555,7 @@ async fn update_audio_settings(
 ) -> impl IntoResponse {
     // Verify session and get username
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
-        Ok(Some(username)) => username,
+        Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
             return (
                 StatusCode::UNAUTHORIZED,

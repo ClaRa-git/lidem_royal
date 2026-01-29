@@ -1,12 +1,14 @@
 use super::AppState;
 use bevy::prelude::*;
+use bevy::audio::{AudioSink, Volume};
+use super::settings::AudioSettings;
 use bevy::tasks::AsyncComputeTaskPool;
 use crate::ui::timer::CombatManager;
 
 /* ===================== Components ===================== */
 
 use crate::components::{
-    deck_battle::{setup_deck_ui, setup_elixir_bar},
+    deck_battle::{setup_deck_ui, deck_cooldown_system, setup_elixir_bar, bind_overlays_to_cards, CardData},
     elixir::elixir_regen_system,
     card::DeckCard,
 };
@@ -571,7 +573,7 @@ pub enum TargetPreference {
     GroundAir,   // Les deux
     Buildings,   // Cible les bâtiments en priorité
 }
-
+/*
 // Card data structure
 struct CardData {
     id: usize,
@@ -610,6 +612,7 @@ impl CardData {
         ]
     }
 }
+*/
 
 // Event for card play
 #[derive(Event)]
@@ -648,6 +651,7 @@ impl Plugin for ArenaPlugin {
                 setup_camera,
                 setup_arena,
                 setup_deck_ui,
+                bind_overlays_to_cards,
                 setup_elixir_bar,
             ))
             .add_systems(
@@ -656,12 +660,15 @@ impl Plugin for ArenaPlugin {
                     handle_button_clicks,
                     handle_quit_popup_buttons,
                     update_pause_icon,
+                    update_battle_music_volume,
                     elixir_regen_system,
                     handle_card_drag,
                     spawn_troop_system,
+                    
                     troop_movement_system,
                     update_health_bars_system,
                     update_tower_health_bars_system,
+                    deck_cooldown_system,
                     troop_animation_system,
                     troop_targeting_system,
                     troop_attack_system,
@@ -687,6 +694,7 @@ fn setup_camera(mut commands: Commands) {
 fn setup_arena(
      mut commands: Commands,
      asset_server: Res<AssetServer>,
+    audio_settings: Res<AudioSettings>,
      windows: Query<&Window>,
  ) {
      let window = windows.single();
@@ -719,7 +727,10 @@ fn setup_arena(
      let music_handle = asset_server.load("sounds/music_battle.mp3");
      commands.spawn((
          AudioPlayer::new(music_handle),
-         PlaybackSettings::LOOP,
+         PlaybackSettings {
+             volume: Volume::new(audio_settings.music_volume),
+             ..PlaybackSettings::LOOP
+         },
          BattleMusic,
          ArenaScreen,
      ));
@@ -840,6 +851,19 @@ fn spawn_pause_button(
                 PauseIcon,
             ));
         });
+}
+
+fn update_battle_music_volume(
+    audio_settings: Res<AudioSettings>,
+    music_query: Query<&AudioSink, With<BattleMusic>>,
+) {
+    if !audio_settings.is_changed() {
+        return;
+    }
+
+    for sink in &music_query {
+        sink.set_volume(audio_settings.music_volume);
+    }
 }
 
 fn spawn_icon_button<C: Component>(
