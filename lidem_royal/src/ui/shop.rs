@@ -27,6 +27,7 @@ impl Plugin for ShopPlugin {
             .init_resource::<ScrollTracking>()
             .init_resource::<CooksResource>()
             .init_resource::<PromoCodeState>()
+            .init_resource::<BuyCooksPurchaseFlow>()
             .add_event::<ShopDataEvent>()
             .add_systems(Startup, load_cooks_from_database)
             .add_systems(OnEnter(super::AppState::Shop), (setup_shop_ui, load_shop_data))
@@ -37,6 +38,7 @@ impl Plugin for ShopPlugin {
                     handle_refresh_button,
                     handle_buy_cooks_button,
                     handle_buy_cooks_popup,
+                    buy_cooks_purchase_flow_system,
                     handle_buy_card_button,
                     handle_promo_code_input,
                     handle_promo_code_button,
@@ -62,6 +64,10 @@ const BUTTON_INACTIVE: Color = Color::srgb(0.25, 0.30, 0.40);
 const TOUCH_SCROLL_SPEED: f32 = 0.5;
 /// Vitesse du scroll molette / pavé tactile (réduire pour ralentir)
 const WHEEL_SCROLL_SPEED: f32 = 12.0;
+/// Durée du loader avant affichage de la validation (secondes)
+const LOADER_DURATION: f32 = 1.5;
+/// Durée d'affichage de la popup de validation avant fermeture (secondes)
+const VALIDATION_POPUP_DURATION: f32 = 3.0;
 
 #[derive(Component)]
 struct ShopScreen;
@@ -107,6 +113,22 @@ struct BuyCooksAmountButton(pub u32);
 
 #[derive(Component)]
 struct ShopRoot;
+
+#[derive(Component)]
+struct BuyCooksLoader;
+
+#[derive(Component)]
+struct BuyCooksValidationPopup;
+
+#[derive(Resource, Default)]
+struct BuyCooksPurchaseFlow {
+    phase: Option<PurchasePhase>,
+}
+
+enum PurchasePhase {
+    Loading { amount: u32, timer: Timer },
+    Validation { timer: Timer },
+}
 
 #[derive(Component, Default)]
 struct ScrollingList {
@@ -394,18 +416,29 @@ fn handle_buy_cooks_popup(
         (Changed<Interaction>, With<Button>, Or<(With<BuyCooksAmountButton>, With<BuyCooksCloseButton>)>),
     >,
     mut commands: Commands,
-    mut cooks: ResMut<CooksResource>,
+    mut purchase_flow: ResMut<BuyCooksPurchaseFlow>,
     popup_query: Query<Entity, With<BuyCooksPopup>>,
+    root_query: Query<Entity, With<ShopRoot>>,
+    asset_server: Res<AssetServer>,
 ) {
     for (interaction, amount_btn, close_btn) in &mut interaction_query {
         if *interaction != Interaction::Pressed {
             continue;
         }
         if let Some(amount_btn) = amount_btn {
-            cooks.owned += amount_btn.0;
+            // Fermer la popup d'achat
             for entity in &popup_query {
                 commands.entity(entity).despawn_recursive();
             }
+            // Lancer le flux : loader -> validation
+            purchase_flow.phase = Some(PurchasePhase::Loading {
+                amount: amount_btn.0,
+                timer: Timer::from_seconds(LOADER_DURATION, TimerMode::Once),
+            });
+            // Spawn le loader
+            let Ok(root) = root_query.get_single() else { return };
+            let font = asset_server.load("fonts/Bungee-Regular.ttf");
+            spawn_buy_cooks_loader(&mut commands, root, font);
             return;
         }
         if close_btn.is_some() {
@@ -413,6 +446,172 @@ fn handle_buy_cooks_popup(
                 commands.entity(entity).despawn_recursive();
             }
             return;
+        }
+    }
+}
+
+fn spawn_buy_cooks_loader(commands: &mut Commands, root: Entity, font: Handle<Font>) {
+    commands.entity(root).with_children(|parent| {
+        parent.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+            ZIndex(110),
+            BuyCooksLoader,
+        ))
+        .with_children(|loader| {
+            loader.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(20.0),
+                    padding: UiRect::all(Val::Px(40.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.12, 0.15, 0.18)),
+                BorderRadius::all(Val::Px(16.0)),
+                BorderColor(Color::srgba(1.0, 0.85, 0.35, 0.6)),
+            ))
+            .with_children(|panel| {
+                // Spinner simplifié : petit carré qui pulse
+                panel.spawn((
+                    Node {
+                        width: Val::Px(40.0),
+                        height: Val::Px(40.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 0.85, 0.35, 0.8)),
+                    BorderRadius::all(Val::Px(8.0)),
+                ));
+                panel.spawn((
+                    Text::new("Chargement..."),
+                    TextFont { font, font_size: 18.0, ..default() },
+                    TextColor(TEXT_GOLD),
+                ));
+            });
+        });
+    });
+}
+
+fn spawn_buy_cooks_validation_popup(
+    commands: &mut Commands,
+    root: Entity,
+    font: Handle<Font>,
+    amount: u32,
+    cooks_image: Handle<Image>,
+) {
+    commands.entity(root).with_children(|parent| {
+        parent.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+            ZIndex(105),
+            BuyCooksValidationPopup,
+        ))
+        .with_children(|overlay| {
+            overlay.spawn((
+                Node {
+                    width: Val::Px(280.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::all(Val::Px(28.0)),
+                    row_gap: Val::Px(20.0),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.15, 0.18, 0.22)),
+                BorderRadius::all(Val::Px(16.0)),
+                BorderColor(Color::srgba(0.2, 0.8, 0.35, 0.9)),
+            ))
+            .with_children(|panel| {
+                panel.spawn((
+                    Text::new("Achat réussi !"),
+                    TextFont { font: font.clone(), font_size: 22.0, ..default() },
+                    TextColor(Color::srgb(0.2, 0.9, 0.4)),
+                ));
+                panel.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0),
+                    ..default()
+                }).with_children(|row| {
+                    row.spawn((
+                        Node { width: Val::Px(32.0), height: Val::Px(32.0), ..default() },
+                        ImageNode::new(cooks_image),
+                    ));
+                    row.spawn((
+                        Text::new(format!("+{} Cooks", amount)),
+                        TextFont { font: font.clone(), font_size: 20.0, ..default() },
+                        TextColor(TEXT_WHITE),
+                    ));
+                });
+                panel.spawn((
+                    Text::new("Cette fenêtre se ferme automatiquement..."),
+                    TextFont { font, font_size: 12.0, ..default() },
+                    TextColor(Color::srgb(0.6, 0.6, 0.65)),
+                ));
+            });
+        });
+    });
+}
+
+fn buy_cooks_purchase_flow_system(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut purchase_flow: ResMut<BuyCooksPurchaseFlow>,
+    mut cooks: ResMut<CooksResource>,
+    root_query: Query<Entity, With<ShopRoot>>,
+    loader_query: Query<Entity, With<BuyCooksLoader>>,
+    validation_query: Query<Entity, With<BuyCooksValidationPopup>>,
+    asset_server: Res<AssetServer>,
+) {
+    let Some(phase) = &mut purchase_flow.phase else { return };
+
+    match phase {
+        PurchasePhase::Loading { amount, timer } => {
+            timer.tick(time.delta());
+            if timer.finished() {
+                // Ajouter les cooks
+                cooks.owned += *amount;
+                // Despawn le loader
+                for entity in &loader_query {
+                    commands.entity(entity).despawn_recursive();
+                }
+                // Spawn la popup de validation
+                let Ok(root) = root_query.get_single() else {
+                    purchase_flow.phase = None;
+                    return;
+                };
+                let font = asset_server.load("fonts/Bungee-Regular.ttf");
+                let cooks_image = asset_server.load("images/icons/cooks.png");
+                spawn_buy_cooks_validation_popup(&mut commands, root, font, *amount, cooks_image);
+                // Passer en phase validation
+                *phase = PurchasePhase::Validation {
+                    timer: Timer::from_seconds(VALIDATION_POPUP_DURATION, TimerMode::Once),
+                };
+            }
+        }
+        PurchasePhase::Validation { timer } => {
+            timer.tick(time.delta());
+            if timer.finished() {
+                for entity in &validation_query {
+                    commands.entity(entity).despawn_recursive();
+                }
+                purchase_flow.phase = None;
+            }
         }
     }
 }
