@@ -1554,10 +1554,6 @@ async fn handle_abandon_game(
     Path(game_id): Path<i64>,
     Json(payload): Json<AbandonGameRequest>,
 ) -> impl IntoResponse {
-    eprintln!("DEBUG /games/{}/abandon called, payload={:?}", game_id, payload);
-    // si tu veux aussi log le user issu du token, décommente et adapte :
-    // eprintln!("DEBUG token user id: {:?}", verify_token_and_get_user_id(&state.db, token).await);
-
     // Vérifier l'Authorization header
     let token = match headers.get("Authorization")
         .and_then(|h: &HeaderValue| h.to_str().ok())
@@ -1594,7 +1590,8 @@ async fn handle_abandon_game(
              user_deck_id = COALESCE(?, user_deck_id),
              user_trophies_change = COALESCE(?, user_trophies_change),
              opponent_trophies_change = COALESCE(?, opponent_trophies_change),
-             duration_seconds = COALESCE(?, duration_seconds),
+             -- if payload.duration_seconds is NULL, compute elapsed seconds since created_at
+             duration_seconds = COALESCE(?, TIMESTAMPDIFF(SECOND, created_at, NOW())),
              replay_data = COALESCE(?, replay_data),
              updated_at = NOW()
          WHERE id = ?
@@ -1604,7 +1601,7 @@ async fn handle_abandon_game(
      .bind(payload.user_deck_id)
      .bind(payload.user_trophies_change)
      .bind(payload.opponent_trophies_change)
-     .bind(payload.duration_seconds)
+     .bind(payload.duration_seconds) // may be NULL -> SQL will use TIMESTAMPDIFF(...)
      .bind(payload.replay_data)
      .bind(game_id)
      .execute(state.db.as_ref())
