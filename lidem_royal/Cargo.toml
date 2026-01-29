@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-bevy = { version = "0.15", features = ["mp3"] }
+bevy = {version ="0.15", features = ["mp3"]}
 sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "mysql", "chrono"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
@@ -14,6 +14,7 @@ crossbeam-channel = "0.5"
 chrono = "0.4"
 rfd = "0.14"
 image = "0.25"
+fastrand = "2.3.0"
 base64 = "0.22"
 
 [profile.dev]

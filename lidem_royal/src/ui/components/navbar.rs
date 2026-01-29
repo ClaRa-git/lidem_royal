@@ -82,10 +82,10 @@ pub fn spawn_navbar(parent: &mut ChildBuilder, asset_server: &Res<AssetServer>) 
         ))
         //Ici pour changer le chemin pour chaques boutons
         .with_children(|navbar| {
-            let font = asset_server.load("fonts/Modak-Regular.ttf");
+            let font = asset_server.load("fonts/Bungee-Regular.ttf");
             spawn_button(navbar, asset_server, &font, "images/icons/chest.png", "Shop", AppState::Shop);
             spawn_button(navbar, asset_server, &font, "images/icons/swords.png", "Accueil", AppState::Home);
-            spawn_button(navbar, asset_server, &font, "images/icons/cards.png", "Decks", AppState::Home);
+            spawn_button(navbar, asset_server, &font, "images/icons/cards.png", "Decks", AppState::Collection);
             spawn_button(navbar, asset_server, &font, "images/icons/gears.png", "Paramètres", AppState::Settings);
         });
 }

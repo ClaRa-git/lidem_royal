@@ -1,6 +1,8 @@
 use super::{AppState, LoggedUser};
+use super::settings::AudioSettings;
 use crate::client::session;
 use crate::ui::components::navbar::spawn_navbar;
+use bevy::audio::{AudioSink, Volume};
 use bevy::prelude::*;
 
 pub struct HomePlugin;
@@ -14,6 +16,7 @@ impl Plugin for HomePlugin {
                     handle_logout_button,
                     handle_settings_button,
                     handle_play_button,
+                    update_home_music_volume,
                 )
                     .run_if(in_state(AppState::Home)),
             )
@@ -47,16 +50,20 @@ type LogoutButtonQuery<'w, 's> = Query<
 fn setup_home_ui(
     mut commands: Commands,
     logged_user: Res<LoggedUser>,
+    audio_settings: Res<AudioSettings>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Modak-Regular.ttf");
+    let font = asset_server.load("fonts/Bungee-Regular.ttf");
     commands.spawn((Camera2d, HomeScreen));
 
     // Musique d'intro en boucle
     let music_handle = asset_server.load("sounds/music_intro.mp3");
     commands.spawn((
         AudioPlayer::new(music_handle),
-        PlaybackSettings::LOOP,
+        PlaybackSettings {
+            volume: Volume::new(audio_settings.music_volume),
+            ..PlaybackSettings::LOOP
+        },
         HomeMusic,
         HomeScreen,
     ));
@@ -184,6 +191,19 @@ fn setup_home_ui(
             // ───── NAVBAR ─────
             spawn_navbar(parent, &asset_server);
         });
+}
+
+fn update_home_music_volume(
+    audio_settings: Res<AudioSettings>,
+    music_query: Query<&AudioSink, With<HomeMusic>>,
+) {
+    if !audio_settings.is_changed() {
+        return;
+    }
+
+    for sink in &music_query {
+        sink.set_volume(audio_settings.music_volume);
+    }
 }
 
 fn handle_logout_button(
