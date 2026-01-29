@@ -927,6 +927,27 @@ struct TowerState {
     player_right_destroyed: bool,
 }
 
+/// Resource pour l'élixir de l'IA ennemie
+#[derive(Resource)]
+struct EnemyElixir {
+    current: f32,
+    max: f32,
+    regen_rate: f32,
+    spawn_cooldown: f32,  // Temps avant le prochain spawn possible
+}
+
+/// Cache pour les animations de troupes (évite de recharger à chaque spawn)
+#[derive(Resource, Default)]
+struct AnimationCache {
+    soldier_front: Vec<Handle<Image>>,
+    soldier_back: Vec<Handle<Image>>,
+    dog_front: Vec<Handle<Image>>,
+    dog_back: Vec<Handle<Image>>,
+}
+
+/// Limite maximale de troupes pour éviter les problèmes de mémoire
+const MAX_TROOPS_PER_SIDE: usize = 20;
+
 /// Marker for the score display UI
 #[derive(Component)]
 struct ScoreDisplay;
@@ -969,6 +990,13 @@ impl Plugin for ArenaPlugin {
             .init_resource::<DragState>()
             .init_resource::<TowerState>()
             .init_resource::<BaseScore>()
+            .insert_resource(EnemyElixir {
+                current: 5.0,  // Commence avec 5 élixir
+                max: 10.0,
+                regen_rate: 1.0,  // 1 élixir par seconde
+                spawn_cooldown: 0.0,
+            })
+            .init_resource::<AnimationCache>()
             .add_event::<PlayCardEvent>()
             .add_event::<DamageEvent>()
             .add_systems(OnEnter(AppState::Arena), (
@@ -977,6 +1005,7 @@ impl Plugin for ArenaPlugin {
                 setup_deck_ui,
                 bind_overlays_to_cards,
                 setup_elixir_bar,
+                init_animation_cache,
             ))
             .add_systems(
                 Update,
@@ -1007,6 +1036,7 @@ impl Plugin for ArenaPlugin {
                     process_death_timer_system,
                     process_tower_death_timer_system,
                     update_score_display_system,
+                    enemy_ai_system,
                 ).run_if(in_state(AppState::Arena))
             )
             .add_systems(OnExit(AppState::Arena), cleanup_arena);
@@ -1017,6 +1047,24 @@ impl Plugin for ArenaPlugin {
 
 fn setup_camera(mut commands: Commands) {
     commands.spawn((Camera2d, ArenaScreen));
+}
+
+/// Initialise le cache d'animations pour éviter de recharger les images à chaque spawn
+fn init_animation_cache(
+    mut cache: ResMut<AnimationCache>,
+    asset_server: Res<AssetServer>,
+) {
+    // Charger les frames du soldat (32 frames)
+    for frame_num in 1..=32 {
+        cache.soldier_front.push(asset_server.load(format!("troops/soldier/walk_front/{:02}.png", frame_num)));
+        cache.soldier_back.push(asset_server.load(format!("troops/soldier/walk_back/{:02}.png", frame_num)));
+    }
+
+    // Charger les frames du chien (18 frames)
+    for frame_num in 1..=18 {
+        cache.dog_front.push(asset_server.load(format!("troops/dog/walk_front/{:02}.png", frame_num)));
+        cache.dog_back.push(asset_server.load(format!("troops/dog/walk_back/{:02}.png", frame_num)));
+    }
 }
 
 /* ===================== Arena UI ===================== */
@@ -1956,9 +2004,7 @@ fn handle_card_drag(
                         position: snapped_pos,
                         side: Side::Player,
                     });
-
-                    // Spawn une troupe ennemie aléatoire en réponse
-                    spawn_enemy_troop(&grid, &mut event_writer);
+                    // L'IA ennemie spawn maintenant via enemy_ai_system
                 }
             }
         }
@@ -2008,10 +2054,10 @@ fn is_valid_deployment_zone(grid: &ArenaGrid, col: usize, row: usize, side: Side
     }
 }
 
-/// Spawne une troupe ennemie aléatoire
-fn spawn_enemy_troop(grid: &ArenaGrid, event_writer: &mut EventWriter<PlayCardEvent>) {
-    // Choisir aléatoirement entre soldat (id=1) et chien (id=0)
-    let card_id = if fastrand::bool() { 0 } else { 1 };
+/// Spawne une troupe ennemie aléatoire et retourne le coût en élixir
+fn spawn_enemy_troop(grid: &ArenaGrid, event_writer: &mut EventWriter<PlayCardEvent>) -> f32 {
+    // Choisir aléatoirement entre soldat (id=1, coût 2) et chien (id=0, coût 1)
+    let (card_id, cost) = if fastrand::bool() { (0, 1.0) } else { (1, 2.0) };
 
     // Choisir une position de spawn dans la zone ennemie (bas de la carte)
     let spawn_col = fastrand::usize(5..GRID_COLS - 5);
@@ -2024,6 +2070,37 @@ fn spawn_enemy_troop(grid: &ArenaGrid, event_writer: &mut EventWriter<PlayCardEv
         position: spawn_pos,
         side: Side::Enemy,
     });
+
+    cost
+}
+
+/// Système d'IA pour spawner les troupes ennemies basé sur leur élixir
+fn enemy_ai_system(
+    time: Res<Time>,
+    grid: Res<ArenaGrid>,
+    mut enemy_elixir: ResMut<EnemyElixir>,
+    mut event_writer: EventWriter<PlayCardEvent>,
+) {
+    // Régénérer l'élixir
+    enemy_elixir.current = (enemy_elixir.current + enemy_elixir.regen_rate * time.delta_secs())
+        .min(enemy_elixir.max);
+
+    // Décrémenter le cooldown
+    if enemy_elixir.spawn_cooldown > 0.0 {
+        enemy_elixir.spawn_cooldown -= time.delta_secs();
+        return;
+    }
+
+    // Décider si on spawn une troupe (si assez d'élixir)
+    // L'IA spawn quand elle a au moins 3 élixir et avec une probabilité aléatoire
+    let min_elixir_to_spawn = 2.0;
+    let spawn_probability = 0.02;  // 2% de chance par frame (~60fps = ~1.2 spawn/sec max)
+
+    if enemy_elixir.current >= min_elixir_to_spawn && fastrand::f32() < spawn_probability {
+        let cost = spawn_enemy_troop(&grid, &mut event_writer);
+        enemy_elixir.current -= cost;
+        enemy_elixir.spawn_cooldown = 1.5;  // 1.5 secondes minimum entre chaque spawn
+    }
 }
 
 /// Trouve la position optimale de spawn si le curseur est sur une tour ou obstacle
@@ -2090,46 +2167,66 @@ fn find_optimal_spawn_position(grid: &ArenaGrid, col: usize, row: usize) -> (usi
 fn spawn_troop_system(
     mut commands: Commands,
     mut event_reader: EventReader<PlayCardEvent>,
-    asset_server: Res<AssetServer>,
     mut elixir_query: Query<&mut crate::components::elixir::ElixirBar>,
     grid: Res<ArenaGrid>,
     game_data: Res<GameData>,
+    animation_cache: Res<AnimationCache>,
+    existing_troops: Query<&Troop, Without<DeathTimer>>,
 ) {
+    // Compter les troupes existantes par côté
+    let mut player_count = 0;
+    let mut enemy_count = 0;
+    for troop in existing_troops.iter() {
+        match troop.side {
+            Side::Player => player_count += 1,
+            Side::Enemy => enemy_count += 1,
+        }
+    }
+
     for event in event_reader.read() {
+        // Vérifier la limite de troupes
+        let current_count = match event.side {
+            Side::Player => player_count,
+            Side::Enemy => enemy_count,
+        };
+        if current_count >= MAX_TROOPS_PER_SIDE {
+            continue; // Trop de troupes, ignorer le spawn
+        }
+
         let resolved = resolve_card_stats(event.card_id, &game_data);
 
-        // Check if player has enough elixir
-        if let Ok(mut elixir) = elixir_query.get_single_mut() {
-            if elixir.current < resolved.elixir_cost {
-                // Not enough elixir, skip this card
+        // Ne vérifier/déduire l'élixir que pour les troupes du JOUEUR
+        // Les troupes ennemies utilisent EnemyElixir via enemy_ai_system
+        if event.side == Side::Player {
+            if let Ok(mut elixir) = elixir_query.get_single_mut() {
+                if elixir.current < resolved.elixir_cost {
+                    // Not enough elixir, skip this card
+                    continue;
+                }
+                // Consume elixir
+                elixir.current -= resolved.elixir_cost;
+            } else {
+                // No elixir bar found, skip
                 continue;
             }
-            // Consume elixir
-            elixir.current -= resolved.elixir_cost;
-        } else {
-            // No elixir bar found, skip
-            continue;
         }
 
         let troop_id = resolved.troop_id.as_str();
 
-        let total_frames = match troop_id {
-            "soldier" => 32,
-            "dog" => 18,
-            _ => 18,
-        };
-
         // Utiliser le côté spécifié dans l'event
         let side = event.side;
 
-        // Charger les frames pour walk_front (vers le bas) et walk_back (vers le haut)
-        let mut frames_front = Vec::new();
-        let mut frames_back = Vec::new();
-        for frame_num in 1..=total_frames {
-            let front_path = format!("troops/{}/walk_front/{:02}.png", troop_id, frame_num);
-            let back_path = format!("troops/{}/walk_back/{:02}.png", troop_id, frame_num);
-            frames_front.push(asset_server.load(front_path));
-            frames_back.push(asset_server.load(back_path));
+        // Utiliser les frames du cache au lieu de les recharger
+        let (frames_front, frames_back) = match troop_id {
+            "soldier" => (animation_cache.soldier_front.clone(), animation_cache.soldier_back.clone()),
+            "dog" => (animation_cache.dog_front.clone(), animation_cache.dog_back.clone()),
+            _ => (animation_cache.dog_front.clone(), animation_cache.dog_back.clone()),
+        };
+
+        // Incrémenter le compteur pour les prochains spawns dans cette frame
+        match event.side {
+            Side::Player => player_count += 1,
+            Side::Enemy => enemy_count += 1,
         }
 
         // Choisir l'animation selon le côté
@@ -2244,11 +2341,11 @@ fn troop_movement_system(
         return;
     }
 
-    // Collecter les positions de toutes les troupes AVANT la boucle mutable
+    // Collecter les positions et côtés de toutes les troupes AVANT la boucle mutable
     use std::collections::HashMap;
-    let troop_positions: HashMap<Entity, Vec2> = troop_query
+    let troop_data: HashMap<Entity, (Vec2, Side)> = troop_query
         .iter()
-        .map(|(e, _, _, t, _, _)| (e, Vec2::new(t.translation.x, t.translation.y)))
+        .map(|(e, tr, _, t, _, _)| (e, (Vec2::new(t.translation.x, t.translation.y), tr.side)))
         .collect();
 
     for (troop_entity, troop, mut movement, mut transform, mut animation, current_target) in troop_query.iter_mut() {
@@ -2269,8 +2366,8 @@ fn troop_movement_system(
                 }
             }
 
-            // Vérifier si c'est une troupe ennemie à portée (utiliser les positions collectées)
-            if let Some(&enemy_pos) = troop_positions.get(&target_entity) {
+            // Vérifier si c'est une troupe ennemie à portée (utiliser les données collectées)
+            if let Some(&(enemy_pos, _)) = troop_data.get(&target_entity) {
                 let distance = (my_pos - enemy_pos).length();
 
                 if distance <= attack_range {
@@ -2281,7 +2378,46 @@ fn troop_movement_system(
 
         let current_pos = Vec2::new(transform.translation.x, transform.translation.y);
 
-        // Si pas de chemin ou chemin terminé, calculer un nouveau chemin vers la tour ennemie
+        // Zone d'aggro : chercher les ennemis proches (3x la portée d'attaque)
+        let aggro_range = troop.range * grid.cell_width.max(grid.cell_height) * 3.0;
+        let mut closest_enemy: Option<(Entity, Vec2, f32)> = None;
+
+        for (&enemy_entity, &(enemy_pos, enemy_side)) in troop_data.iter() {
+            // Ignorer soi-même et les alliés
+            if enemy_entity == troop_entity || enemy_side == troop.side {
+                continue;
+            }
+
+            let distance = (current_pos - enemy_pos).length();
+            if distance <= aggro_range {
+                if closest_enemy.is_none() || distance < closest_enemy.unwrap().2 {
+                    closest_enemy = Some((enemy_entity, enemy_pos, distance));
+                }
+            }
+        }
+
+        // PRIORITÉ 1: Si un ennemi est dans la zone d'aggro, aller vers lui IMMÉDIATEMENT
+        // (recalcule le chemin même si on en a déjà un)
+        if let Some((_, enemy_pos, _)) = closest_enemy {
+            if let Some((start_col, start_row)) = grid.screen_to_grid(current_pos) {
+                let (start_col, start_row) = if grid.is_walkable(start_col, start_row) {
+                    (start_col, start_row)
+                } else {
+                    find_nearest_walkable(&grid, start_col, start_row)
+                        .unwrap_or((start_col, start_row))
+                };
+                if let Some((enemy_col, enemy_row)) = grid.screen_to_grid(enemy_pos) {
+                    // Ne recalculer que si on n'a pas de chemin ou si le dernier repath date de plus de 0.3s
+                    if movement.path.is_empty() || movement.last_repath > 0.3 {
+                        movement.path = grid.find_path((start_col, start_row), (enemy_col, enemy_row));
+                        movement.current_path_index = 0;
+                        movement.last_repath = 0.0;
+                    }
+                }
+            }
+        }
+
+        // PRIORITÉ 2: Si pas de chemin ou chemin terminé, calculer un chemin vers la tour
         if movement.path.is_empty() || movement.current_path_index >= movement.path.len() {
             if let Some((start_col, start_row)) = grid.screen_to_grid(current_pos) {
                 let (start_col, start_row) = if grid.is_walkable(start_col, start_row) {
@@ -2291,6 +2427,7 @@ fn troop_movement_system(
                         .unwrap_or((start_col, start_row))
                 };
 
+                // Aller vers la tour ennemie
                 let enemy_towers_alive = match troop.side {
                     Side::Player => tower_state.enemy_alive > 0,
                     Side::Enemy => tower_state.player_alive > 0,
