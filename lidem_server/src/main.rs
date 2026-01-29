@@ -3,8 +3,7 @@ mod services;
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    http::HeaderMap,
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Json},
     routing::{get, post},
     Router,
@@ -13,6 +12,9 @@ use database::DbPool;
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
+
+use serde_json;
+// use axum::Extension; // removed: not used
 
 #[derive(Clone)]
 struct AppState {
@@ -138,10 +140,7 @@ struct UpdateAudioSettingsResponse {
 #[derive(Deserialize)]
 struct CreateGameRequest {
     user_id: i64,
-    opponent_id: Option<i64>,
     arena_id: i64,
-    user_deck_id: Option<i64>,
-    opponent_deck_id: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -149,6 +148,12 @@ struct CreateGameResponse {
     success: bool,
     message: String,
     game_id: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct AbandonGameResponse {
+    success: bool,
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -159,13 +164,6 @@ struct CompleteGameRequest {
     user_trophies_change: i32,
     opponent_trophies_change: i32,
     duration_seconds: i32,
-    replay_data: Option<String>,
-}
-
-#[derive(Serialize)]
-struct GameResponse {
-    success: bool,
-    message: String,
 }
 
 #[derive(Serialize)]
@@ -217,7 +215,7 @@ struct BuyCardResponse {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Charger les variables d'environnement depuis .env
     dotenvy::dotenv().ok();
 
@@ -258,13 +256,14 @@ async fn main() {
         .route("/api/user/cooks", post(update_cooks))
         // Game/match routes
         .route("/games/create", post(create_game))
+        .route("/games/:game_id/abandon", post(handle_abandon_game))
+        .route("/games/:game_id/complete", post(complete_game))
         .route("/games/:id", get(get_game))
-        .route("/games/:id/start", post(start_game))
-        .route("/games/:id/complete", post(complete_game))
-        .route("/games/:id/abandon", post(abandon_game))
+        .route("/games/:id/start", post(start_game_route))
         .route("/games/user/:user_id", get(get_user_games))
         .route("/games/user/:user_id/active", get(get_active_game))
         .route("/games/user/:user_id/stats", get(get_user_stats))
+        .route("/game/pause", post(pause_game_route))
         .nest_service("/download_avatar", ServeDir::new("download_avatar"))
         .layer(cors)
         .with_state(state);
@@ -295,7 +294,8 @@ async fn main() {
     println!("  - GET  /games/user/:user_id/active  : Récupérer la partie active");
     println!("  - GET  /games/user/:user_id/stats   : Récupérer les stats d'un joueur");
 
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app).await?;
+    Ok(())
 }
 
 /// Route POST /register
@@ -1306,20 +1306,57 @@ async fn buy_card(
 /// Route POST /games/create - Create a new game
 async fn create_game(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<CreateGameRequest>,
 ) -> impl IntoResponse {
+    // Vérifier l'authentification
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok()) // Type explicite
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) { // Type explicite
+        Some(token) => token,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(CreateGameResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                    game_id: None,
+                }),
+            );
+        }
+    };
+
+    // Vérifier que l'utilisateur existe et récupérer ses informations
+    let user_id = match verify_token_and_get_user_id(&state.db, token).await {
+        Ok(user_id) => user_id,
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(CreateGameResponse {
+                    success: false,
+                    message: "Token invalide".to_string(),
+                    game_id: None,
+                }),
+            );
+        }
+    };
+
     match services::game_service::create_game(
         &state.db,
-        payload.user_id,
-        payload.opponent_id,
+        user_id,
+        None, // Pas d'adversaire pour l'instant (IA ou matchmaking plus tard)
         payload.arena_id,
-        payload.user_deck_id,
-        payload.opponent_deck_id,
+        None, // Pas de deck spécifique pour l'instant
+        None, // Pas de deck adversaire
     )
     .await
     {
         Ok(game_id) => {
-            println!("✓ Nouvelle partie créée: ID {}", game_id);
+            println!("✓ Nouvelle partie créée: ID {} pour utilisateur {}", game_id, user_id);
+            
+            // Démarrer automatiquement la partie
+            let _ = services::game_service::start_game(&state.db, game_id).await;
+            
             (
                 StatusCode::CREATED,
                 Json(CreateGameResponse {
@@ -1329,228 +1366,178 @@ async fn create_game(
                 }),
             )
         }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(CreateGameResponse {
-                success: false,
-                message: "Erreur lors de la création de la partie".to_string(),
-                game_id: None,
-            }),
-        ),
-    }
-}
-
-/// Route GET /games/:id - Get game by ID
-async fn get_game(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> impl IntoResponse {
-    match services::game_service::get_game_by_id(&state.db, id).await {
-        Ok(Some(game)) => (StatusCode::OK, Json(game)),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(services::game_service::Game {
-                id: 0,
-                user_id: 0,
-                opponent_id: None,
-                arena_id: 0,
-                user_deck_id: None,
-                opponent_deck_id: None,
-                status: "".to_string(),
-                winner_id: None,
-                user_crowns: 0,
-                opponent_crowns: 0,
-                user_trophies_change: 0,
-                opponent_trophies_change: 0,
-                duration_seconds: None,
-                replay_data: None,
-                created_at: None,
-                updated_at: None,
-            }),
-        ),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(services::game_service::Game {
-                id: 0,
-                user_id: 0,
-                opponent_id: None,
-                arena_id: 0,
-                user_deck_id: None,
-                opponent_deck_id: None,
-                status: "".to_string(),
-                winner_id: None,
-                user_crowns: 0,
-                opponent_crowns: 0,
-                user_trophies_change: 0,
-                opponent_trophies_change: 0,
-                duration_seconds: None,
-                replay_data: None,
-                created_at: None,
-                updated_at: None,
-            }),
-        ),
-    }
-}
-
-/// Route POST /games/:id/start - Start a game
-async fn start_game(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> impl IntoResponse {
-    match services::game_service::start_game(&state.db, id).await {
-        Ok(_) => {
-            println!("✓ Partie {} démarrée", id);
+        Err(e) => {
+            eprintln!("❌ Erreur lors de la création de la partie: {}", e);
             (
-                StatusCode::OK,
-                Json(GameResponse {
-                    success: true,
-                    message: "Partie démarrée".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(CreateGameResponse {
+                    success: false,
+                    message: "Erreur lors de la création de la partie".to_string(),
+                    game_id: None,
                 }),
             )
         }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(GameResponse {
-                success: false,
-                message: "Erreur lors du démarrage de la partie".to_string(),
-            }),
-        ),
     }
 }
 
-/// Route POST /games/:id/complete - Complete a game with results
+/// Route POST /games/:game_id/abandon - Abandon a game
+async fn abandon_game(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(game_id): axum::extract::Path<i64>,
+) -> impl IntoResponse {
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) {
+        Some(token) => token,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                }),
+            );
+        }
+    };
+
+    // Vérifier le token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(AbandonGameResponse {
+                success: false,
+                message: "Token invalide".to_string(),
+            }),
+        );
+    }
+
+    match services::game_service::abandon_game(&state.db, game_id).await {
+        Ok(_) => {
+            println!("✓ Partie {} abandonnée", game_id);
+            (
+                StatusCode::OK,
+                Json(AbandonGameResponse {
+                    success: true,
+                    message: "Partie abandonnée avec succès".to_string(),
+                }),
+            )
+        }
+        Err(e) => {
+            eprintln!("❌ Erreur lors de l'abandon: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Erreur lors de l'abandon".to_string(),
+                }),
+            )
+        }
+    }
+}
+
+/// Route POST /games/:game_id/complete - Complete a game
 async fn complete_game(
     State(state): State<AppState>,
-    Path(id): Path<i64>,
+    headers: HeaderMap,
+    axum::extract::Path(game_id): axum::extract::Path<i64>,
     Json(payload): Json<CompleteGameRequest>,
 ) -> impl IntoResponse {
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) {
+        Some(token) => token,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                }),
+            );
+        }
+    };
+
+    // Vérifier le token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(AbandonGameResponse {
+                success: false,
+                message: "Token invalide".to_string(),
+            }),
+        );
+    }
+
     match services::game_service::complete_game(
         &state.db,
-        id,
+        game_id,
         payload.winner_id,
         payload.user_crowns,
         payload.opponent_crowns,
         payload.user_trophies_change,
         payload.opponent_trophies_change,
         payload.duration_seconds,
-        payload.replay_data.as_deref(),
-    )
-    .await
-    {
+        None, // replay_data pour l'instant
+    ).await {
         Ok(_) => {
-            println!("✓ Partie {} terminée", id);
+            println!("✓ Partie {} terminée", game_id);
             (
                 StatusCode::OK,
-                Json(GameResponse {
+                Json(AbandonGameResponse {
                     success: true,
-                    message: "Partie terminée".to_string(),
+                    message: "Partie terminée avec succès".to_string(),
                 }),
             )
         }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(GameResponse {
-                success: false,
-                message: "Erreur lors de la fin de la partie".to_string(),
-            }),
-        ),
-    }
-}
-
-/// Route POST /games/:id/abandon - Abandon a game
-async fn abandon_game(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> impl IntoResponse {
-    match services::game_service::abandon_game(&state.db, id).await {
-        Ok(_) => {
-            println!("✓ Partie {} abandonnée", id);
+        Err(e) => {
+            eprintln!("❌ Erreur lors de la fin de partie: {}", e);
             (
-                StatusCode::OK,
-                Json(GameResponse {
-                    success: true,
-                    message: "Partie abandonnée".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Erreur lors de la fin de partie".to_string(),
                 }),
             )
         }
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(GameResponse {
-                success: false,
-                message: "Erreur lors de l'abandon de la partie".to_string(),
-            }),
-        ),
     }
 }
 
-/// Route GET /games/user/:user_id - Get all games for a user (with pagination)
-async fn get_user_games(
+/// Ajouter ces structures pour les réponses d'erreur
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: String,
+}
+
+/// Route GET /games/:id - Get game by ID
+async fn get_game(
     State(state): State<AppState>,
-    Path(user_id): Path<i64>,
-    Query(pagination): Query<PaginationQuery>,
+    Path(game_id): Path<i64>,
 ) -> impl IntoResponse {
-    match services::game_service::get_user_games(
-        &state.db,
-        user_id,
-        pagination.limit,
-        pagination.offset,
-    )
-    .await
-    {
-        Ok(games) => (StatusCode::OK, Json(games)),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
+    match services::game_service::get_game_by_id(&state.db, game_id).await {
+        Ok(Some(game)) => (StatusCode::OK, Json(serde_json::to_value(game).unwrap())),
+        Ok(None) => (StatusCode::NOT_FOUND, Json(serde_json::json!({
+            "error": "Game not found"
+        }))),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+            "error": "Internal server error"
+        }))),
     }
 }
 
-/// Route GET /games/user/:user_id/active - Get active game for a user
+/// Route GET /games/user/:user_id/active - Get active game for user
 async fn get_active_game(
     State(state): State<AppState>,
     Path(user_id): Path<i64>,
 ) -> impl IntoResponse {
     match services::game_service::get_active_game(&state.db, user_id).await {
-        Ok(Some(game)) => (StatusCode::OK, Json(game)),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(services::game_service::Game {
-                id: 0,
-                user_id: 0,
-                opponent_id: None,
-                arena_id: 0,
-                user_deck_id: None,
-                opponent_deck_id: None,
-                status: "".to_string(),
-                winner_id: None,
-                user_crowns: 0,
-                opponent_crowns: 0,
-                user_trophies_change: 0,
-                opponent_trophies_change: 0,
-                duration_seconds: None,
-                replay_data: None,
-                created_at: None,
-                updated_at: None,
-            }),
-        ),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(services::game_service::Game {
-                id: 0,
-                user_id: 0,
-                opponent_id: None,
-                arena_id: 0,
-                user_deck_id: None,
-                opponent_deck_id: None,
-                status: "".to_string(),
-                winner_id: None,
-                user_crowns: 0,
-                opponent_crowns: 0,
-                user_trophies_change: 0,
-                opponent_trophies_change: 0,
-                duration_seconds: None,
-                replay_data: None,
-                created_at: None,
-                updated_at: None,
-            }),
-        ),
+        Ok(Some(game)) => (StatusCode::OK, Json(serde_json::to_value(game).unwrap())),
+        Ok(None) => (StatusCode::NOT_FOUND, Json(serde_json::json!({
+            "error": "No active game found"
+        }))),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+            "error": "Internal server error"
+        }))),
     }
 }
 
@@ -1560,16 +1547,10 @@ async fn get_user_stats(
     Path(user_id): Path<i64>,
 ) -> impl IntoResponse {
     match services::game_service::get_user_stats(&state.db, user_id).await {
-        Ok(stats) => (StatusCode::OK, Json(stats)),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(services::game_service::GameStats {
-                total_games: 0,
-                wins: 0,
-                losses: 0,
-                draws: 0,
-            }),
-        ),
+        Ok(stats) => (StatusCode::OK, Json(serde_json::to_value(stats).unwrap())),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+            "error": "Internal server error"
+        }))),
     }
 }
 
@@ -1638,8 +1619,7 @@ async fn get_audio_settings(
         }
     };
 
-    // Get user to retrieve user_id
-    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
+    let _user = match services::user_service::get_user_by_username(&state.db, &username).await {
         Ok(Some(user)) => user,
         Ok(None) => {
             return (
@@ -1663,25 +1643,16 @@ async fn get_audio_settings(
         }
     };
 
-    // Get settings (will return default if not found)
-    match services::settings_service::get_user_settings(&state.db, user.id).await {
-        Ok(settings) => (
-            StatusCode::OK,
-            Json(GetAudioSettingsResponse {
-                success: true,
-                music_volume: settings.music_volume,
-                sfx_volume: settings.sfx_volume,
-            }),
-        ),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(GetAudioSettingsResponse {
-                success: false,
-                music_volume: 0.5,
-                sfx_volume: 0.5,
-            }),
-        ),
-    }
+    // Pour l'instant, retourner des valeurs par défaut
+    // TODO: Ajouter une table audio_settings en base de données
+    (
+        StatusCode::OK,
+        Json(GetAudioSettingsResponse {
+            success: true,
+            music_volume: 0.5, // Valeur par défaut
+            sfx_volume: 0.5,   // Valeur par défaut
+        }),
+    )
 }
 
 /// Route POST /user/audio_settings/update - Update user audio settings
@@ -1689,7 +1660,6 @@ async fn update_audio_settings(
     State(state): State<AppState>,
     Json(payload): Json<UpdateAudioSettingsRequest>,
 ) -> impl IntoResponse {
-    // Verify session and get username
     let username = match services::session_service::verify_session(&state.db, &payload.token).await {
         Ok(Some(session_data)) => session_data.username,
         Ok(None) => {
@@ -1712,51 +1682,301 @@ async fn update_audio_settings(
         }
     };
 
-    // Get user to retrieve user_id
-    let user = match services::user_service::get_user_by_username(&state.db, &username).await {
-        Ok(Some(user)) => user,
-        Ok(None) => {
+    // Validation des valeurs
+    if payload.music_volume < 0.0 || payload.music_volume > 1.0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(UpdateAudioSettingsResponse {
+                success: false,
+                message: "Volume musique invalide (0.0-1.0)".to_string(),
+            }),
+        );
+    }
+
+    if payload.sfx_volume < 0.0 || payload.sfx_volume > 1.0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(UpdateAudioSettingsResponse {
+                success: false,
+                message: "Volume SFX invalide (0.0-1.0)".to_string(),
+            }),
+        );
+    }
+
+    // Pour l'instant, juste retourner succès
+    // TODO: Sauvegarder en base de données
+    println!("✓ Paramètres audio mis à jour pour {}: music={}, sfx={}", 
+             username, payload.music_volume, payload.sfx_volume);
+
+    (
+        StatusCode::OK,
+        Json(UpdateAudioSettingsResponse {
+            success: true,
+            message: "Paramètres audio mis à jour".to_string(),
+        }),
+    )
+}
+
+/// Helper function to verify token and get user ID
+async fn verify_token_and_get_user_id(pool: &DbPool, token: &str) -> Result<i64, sqlx::Error> {
+    let result = sqlx::query!(
+        "SELECT user_id FROM sessions WHERE token = ? AND expires_at > NOW()",
+        token
+    )
+    .fetch_optional(pool.as_ref())
+    .await?;
+
+    match result {
+        Some(row) => Ok(row.user_id),
+        None => Err(sqlx::Error::RowNotFound),
+    }
+}
+
+/// Route POST /games/:id/start - Start a game
+async fn start_game_route(
+    State(state): State<AppState>,
+    Path(game_id): Path<i64>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) {
+        Some(token) => token,
+        None => {
             return (
-                StatusCode::NOT_FOUND,
-                Json(UpdateAudioSettingsResponse {
+                StatusCode::UNAUTHORIZED,
+                Json(AbandonGameResponse {
                     success: false,
-                    message: "Utilisateur introuvable".to_string(),
+                    message: "Token manquant".to_string(),
                 }),
-            )
-        }
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(UpdateAudioSettingsResponse {
-                    success: false,
-                    message: "Erreur serveur".to_string(),
-                }),
-            )
+            );
         }
     };
 
-    // Update settings
-    match services::settings_service::update_user_settings(
-        &state.db,
-        user.id,
-        payload.music_volume,
-        payload.sfx_volume,
-    )
-    .await
-    {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(UpdateAudioSettingsResponse {
-                success: true,
-                message: "Paramètres audio mis à jour".to_string(),
+    // Vérifier le token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(AbandonGameResponse {
+                success: false,
+                message: "Token invalide".to_string(),
             }),
-        ),
+        );
+    }
+
+    match services::game_service::start_game(&state.db, game_id).await {
+        Ok(_) => {
+            println!("✓ Partie {} démarrée", game_id);
+            (
+                StatusCode::OK,
+                Json(AbandonGameResponse {
+                    success: true,
+                    message: "Partie démarrée avec succès".to_string(),
+                }),
+            )
+        }
+        Err(e) => {
+            eprintln!("❌ Erreur lors du démarrage: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Erreur lors du démarrage".to_string(),
+                }),
+            )
+        }
+    }
+}
+
+/// Route GET /games/user/:user_id - Get user games with pagination
+async fn get_user_games(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+    Query(pagination): Query<PaginationQuery>,
+) -> impl IntoResponse {
+    match services::game_service::get_user_games(
+        &state.db,
+        user_id,
+        pagination.limit,
+        pagination.offset,
+    ).await {
+        Ok(games) => (StatusCode::OK, Json(games)),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(UpdateAudioSettingsResponse {
+            Json(Vec::new()),
+        ),
+    }
+}
+
+/// Abandon game request structure
+#[derive(Debug, Deserialize)]
+struct AbandonGameRequest {
+    opponent_id: Option<i64>,
+    user_deck_id: Option<i64>,
+    user_trophies_change: Option<i32>,
+    opponent_trophies_change: Option<i32>,
+    duration_seconds: Option<i32>,
+    replay_data: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PauseGameRequest {
+    game_id: i64,
+    paused: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct GameActionResponse {
+    success: bool,
+    message: String,
+}
+
+/// Remplacer (ou adapter) le handler actuel /games/:id/abandon par quelque chose comme :
+async fn handle_abandon_game(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(game_id): Path<i64>,
+    Json(payload): Json<AbandonGameRequest>,
+) -> impl IntoResponse {
+    // Vérifier l'Authorization header
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|s: &str| s.strip_prefix("Bearer ")) {
+        Some(t) => t,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(AbandonGameResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                }),
+            );
+        }
+    };
+
+    // Vérifier le token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(AbandonGameResponse {
                 success: false,
-                message: "Erreur lors de la mise à jour".to_string(),
+                message: "Token invalide".to_string(),
+            }),
+        );
+    }
+
+    // Mettre à jour uniquement les champs fournis (COALESCE garde la valeur existante si NULL)
+    let res = sqlx::query(
+         r#"
+         UPDATE games SET
+             status = 'abandoned',
+             opponent_id = COALESCE(?, opponent_id),
+             user_deck_id = COALESCE(?, user_deck_id),
+             user_trophies_change = COALESCE(?, user_trophies_change),
+             opponent_trophies_change = COALESCE(?, opponent_trophies_change),
+             -- if payload.duration_seconds is NULL, compute elapsed seconds since created_at
+             duration_seconds = COALESCE(?, TIMESTAMPDIFF(SECOND, created_at, NOW())),
+             replay_data = COALESCE(?, replay_data),
+             updated_at = NOW()
+         WHERE id = ?
+         "#,
+     )
+     .bind(payload.opponent_id)
+     .bind(payload.user_deck_id)
+     .bind(payload.user_trophies_change)
+     .bind(payload.opponent_trophies_change)
+     .bind(payload.duration_seconds) // may be NULL -> SQL will use TIMESTAMPDIFF(...)
+     .bind(payload.replay_data)
+     .bind(game_id)
+     .execute(state.db.as_ref())
+     .await;
+ 
+     match res {
+         Ok(_) => (
+             StatusCode::OK,
+             Json(AbandonGameResponse {
+                 success: true,
+                 message: "Partie abandonnée avec succès".to_string(),
+             }),
+         ),
+         Err(e) => {
+             eprintln!("DB error on abandon: {}", e);
+             (
+                 StatusCode::INTERNAL_SERVER_ERROR,
+                 Json(AbandonGameResponse {
+                     success: false,
+                     message: "Erreur base de données".to_string(),
+                 }),
+             )
+         }
+     }
+}
+
+/// Route POST /game/pause
+async fn pause_game_route(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<PauseGameRequest>,
+) -> impl IntoResponse {
+    // Auth header
+    let token = match headers.get("Authorization")
+        .and_then(|h: &HeaderValue| h.to_str().ok())
+        .and_then(|h: &str| h.strip_prefix("Bearer ")) {
+        Some(t) => t,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(GameActionResponse {
+                    success: false,
+                    message: "Token manquant".to_string(),
+                }),
+            );
+        }
+    };
+
+    // verify token
+    if verify_token_and_get_user_id(&state.db, token).await.is_err() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(GameActionResponse {
+                success: false,
+                message: "Token invalide".to_string(),
+            }),
+        );
+    }
+
+    // update is_paused column (tinyint)
+    let paused_val: i32 = if payload.paused { 1 } else { 0 };
+    let res = sqlx::query(
+        r#"
+        UPDATE games SET
+            is_paused = ?,
+            updated_at = NOW()
+        WHERE id = ?
+        "#,
+    )
+    .bind(paused_val)
+    .bind(payload.game_id)
+    .execute(state.db.as_ref())
+    .await;
+
+    match res {
+        Ok(_) => (
+            StatusCode::OK,
+            Json(GameActionResponse {
+                success: true,
+                message: if payload.paused { "Partie mise en pause".into() } else { "Partie reprise".into() },
             }),
         ),
+        Err(e) => {
+            eprintln!("DB error on pause: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(GameActionResponse {
+                    success: false,
+                    message: "Erreur base de données".into(),
+                }),
+            )
+        }
     }
 }

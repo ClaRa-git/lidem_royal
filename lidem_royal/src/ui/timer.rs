@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 use super::AppState;
+use rand::random; // remplacé import invalide
+use crate::client::get_runtime;
 
 #[derive(Resource)]
 pub struct CombatManager {
@@ -73,6 +75,9 @@ fn update_timer(
     mut manager: ResMut<CombatManager>,
     mut query: Query<(&mut Text, &mut TextColor), With<TimerText>>,
     mut next_state: ResMut<NextState<AppState>>,
+    mut end_game_data: ResMut<super::end_game::EndGameData>,
+    current_game_id: Res<super::arena::CurrentGameId>,
+    logged_user: Res<super::LoggedUser>,
 ) {
     if !manager.active { return; }
 
@@ -87,6 +92,31 @@ fn update_timer(
             **text = "FIN".to_string();
             color.0 = Color::srgb(1.0, 0.0, 0.0);
             manager.active = false;
+            
+            // Terminer la partie dans la base de données
+            let game_id = current_game_id.0.unwrap_or(1);
+            let token = logged_user.token.clone(); // LoggedUser.token is String
+            
+            // Simuler les résultats de la partie (à remplacer par la vraie logique)
+            let is_victory = random::<bool>(); // utilise rand::random
+            let duration = 180; // 3 minutes
+            
+            end_game_data.is_victory = is_victory;
+            
+            let rt = crate::client::get_runtime();
+            rt.spawn(async move {
+                let result = crate::client::network::complete_game(
+                    game_id,
+                    &token,
+                    is_victory,
+                    duration,
+                ).await;
+                
+                match result {
+                    Ok(_) => println!("✓ Partie {} terminée", game_id),
+                    Err(e) => eprintln!("❌ Erreur lors de la fin de partie: {}", e),
+                }
+            });
             
             // Transition vers l'écran de fin de partie
             next_state.set(AppState::EndGame);
