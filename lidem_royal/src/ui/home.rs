@@ -158,7 +158,7 @@ fn setup_home_ui(
                     content.spawn((
                         ImageNode::new(asset_server.load("images/icons/map1_rogned.png")),
                         Node {
-                            height: Val::Percent(50.0),
+                            height: Val::Percent(60.0),
                             aspect_ratio: Some(408.0 / 612.0),
                             flex_shrink: 0.0,
                             ..default()
@@ -170,12 +170,13 @@ fn setup_home_ui(
                         .spawn((
                             Button,
                             Node {
-                                height: Val::Percent(4.0),
-                                aspect_ratio: Some(260.0 / 50.0),
+                                width: Val::Px(200.0),      // largeur fixe
+                                height: Val::Px(70.0),      // ⬅️ hauteur plus grande
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
                             },
+
                             ImageNode::new(asset_server.load("images/icons/piece_violette.png")),
                             PlayButton,
                         ))
@@ -188,6 +189,10 @@ fn setup_home_ui(
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
+                                Node {
+                                    margin: UiRect::top(Val::Px(12.0)), // ⬅️ décale vers le bas
+                                    ..default()
+                                },
                             ));
                         });
                 });
