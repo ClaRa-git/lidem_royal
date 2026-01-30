@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use crate::components::{card::DeckCard, elixir::ElixirBar};
+use crate::client::game_data::GameData;
 
 #[derive(Resource)]
 pub struct Deck {
@@ -60,6 +61,7 @@ pub fn play_card_system(
     mut hand: ResMut<Hand>,
     _deck: Res<Deck>,
     asset_server: Res<AssetServer>,
+    game_data: Option<Res<GameData>>,
 ) {
     for (interaction, mut card, mut border_color, image_opt) in interaction_query.iter_mut() {
         match *interaction {
@@ -93,7 +95,24 @@ pub fn play_card_system(
                         // Rotate hand/deck and replace UI slot with next card from deck (if any)
                         if let Some(pos) = hand.cards.iter().position(|c| c.id == card.id) {
                             // create a replacement card (allow duplicates) from the shared CardData list
-                            let cards_list = super::deck_battle::CardData::get_test_cards();
+                            let cards_list: Vec<super::deck_battle::CardData> = if let Some(game_data) = game_data.as_ref() {
+                                if game_data.is_loaded() {
+                                    game_data.cache().get_all_cards()
+                                        .iter()
+                                        .map(|c| super::deck_battle::CardData {
+                                            id: c.id as usize,
+                                            name: c.label.clone(),
+                                            cost: c.elixir_cost as f32,
+                                            troop_id: c.icon_path.clone().unwrap_or_else(|| c.label.to_lowercase().replace(' ', "_")),
+                                        })
+                                        .collect()
+                                } else {
+                                    super::deck_battle::CardData::get_test_cards()
+                                }
+                            } else {
+                                super::deck_battle::CardData::get_test_cards()
+                            };
+
                             let new_idx = fastrand::usize(..cards_list.len());
                             let new_card = &cards_list[new_idx];
                             let replacement = DeckCard::new(new_card.id);
