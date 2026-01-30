@@ -987,9 +987,42 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ZIndex(-1),
             ));
             
+            // Header BOUTIQUE pleine largeur (comme Collection)
+            root.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(100.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+            ))
+            .with_children(|header| {
+                header.spawn((
+                    ImageNode::new(asset_server.load("ui/header/header_background.png")),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    ZIndex(-1),
+                ));
+                header.spawn((
+                    ImageNode::new(asset_server.load("ui/boutique_page/boutique_icon.png")),
+                    Node {
+                        width: Val::Px(280.0),
+                        aspect_ratio: Some(3.75),
+                        ..default()
+                    },
+                ));
+            });
+
             root.spawn(Node {
                 width: Val::Percent(100.0),
-                height: Val::Percent(83.0),
+                flex_grow: 1.0,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 overflow: Overflow::clip(),
@@ -997,39 +1030,6 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ..default()
             })
             .with_children(|parent| {
-                // Header avec background + icône BOUTIQUE
-                parent.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(100.0),
-                        flex_shrink: 0.0,
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                ))
-                .with_children(|header| {
-                    header.spawn((
-                        ImageNode::new(asset_server.load("ui/header/header_background.png")),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        ZIndex(-1),
-                    ));
-                    header.spawn((
-                        ImageNode::new(asset_server.load("ui/boutique_page/boutique_icon.png")),
-                        Node {
-                            width: Val::Px(280.0),
-                            aspect_ratio: Some(3.75),
-                            ..default()
-                        },
-                    ));
-                });
-
                 // Barre de filtres avec cooks à droite (scroll horizontal)
                 parent.spawn((
                     Node {

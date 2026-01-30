@@ -296,7 +296,6 @@ fn setup_home_ui(
                         flex_direction: FlexDirection::Row,
                         justify_content: JustifyContent::FlexStart,
                         align_items: AlignItems::Center,
-                        padding: UiRect::left(Val::Px(16.0)),
                         overflow: Overflow::clip(),
                         ..default()
                     },
