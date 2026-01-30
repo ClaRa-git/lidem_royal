@@ -94,12 +94,12 @@ pub fn setup_deck_ui(mut commands: Commands, asset_server: Res<AssetServer>, gam
             ArenaScreen,
         ))
         .with_children(|parent| {
-            // Deck background image centered
+            // Deck background image centered (fixed size to avoid scaling on large screens)
             parent.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(150.0),
+                    width: Val::Px(500.0), // fixed width
+                    height: Val::Px(250.0), // fixed height
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..default()
