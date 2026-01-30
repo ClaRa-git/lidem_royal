@@ -669,6 +669,17 @@ fn buy_cooks_purchase_flow_system(
             if timer.finished() {
                 // Ajouter les cooks
                 cooks.owned += *amount;
+                // Sauvegarder immédiatement en BDD de manière synchrone pour éviter les problèmes de synchronisation
+                if let Some(token) = crate::client::session::load_token() {
+                    let owned = cooks.owned;
+                    cooks.last_saved_owned = Some(owned);
+                    let rt = get_runtime();
+                    rt.block_on(async {
+                        if let Err(e) = network::update_user_cooks(token, owned).await {
+                            println!("❌ Erreur lors de la sauvegarde des cooks: {}", e);
+                        }
+                    });
+                }
                 // Despawn le loader
                 for entity in &loader_query {
                     commands.entity(entity).despawn_recursive();
@@ -830,15 +841,32 @@ fn handle_promo_code_input(
 }
 
 fn apply_promo_code(promo_state: &mut PromoCodeState, cooks: &mut CooksResource) {
-    if promo_state.input.to_lowercase() == "blangéro" ||
+    let added = if promo_state.input.to_lowercase() == "blangéro" ||
        promo_state.input.to_lowercase() == "blangero" {
         cooks.owned += 5000;
         promo_state.input.clear();
+        true
     } else if promo_state.input.to_lowercase() == "iamrich" {
         cooks.owned += 10000;
         promo_state.input.clear();
+        true
     } else {
         println!("❌ Code promo invalide: {}", promo_state.input);
+        false
+    };
+
+    // Sauvegarder immédiatement en BDD de manière synchrone
+    if added {
+        if let Some(token) = crate::client::session::load_token() {
+            let owned = cooks.owned;
+            cooks.last_saved_owned = Some(owned);
+            let rt = get_runtime();
+            rt.block_on(async {
+                if let Err(e) = network::update_user_cooks(token, owned).await {
+                    println!("❌ Erreur lors de la sauvegarde des cooks: {}", e);
+                }
+            });
+        }
     }
 }
 
@@ -891,16 +919,31 @@ fn handle_promo_code_button(
     for (interaction, mut color) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
-                if promo_state.input.to_lowercase() == "blangéro" ||
+                let added = if promo_state.input.to_lowercase() == "blangéro" ||
                    promo_state.input.to_lowercase() == "blangero" {
                     cooks.owned += 5000;
                     promo_state.input.clear();
+                    true
                 } else if promo_state.input.to_lowercase() == "iamrich" {
                     cooks.owned += 10000;
                     promo_state.input.clear();
-                    
+                    true
                 } else {
                     println!("❌ Code promo invalide: {}", promo_state.input);
+                    false
+                };
+                // Sauvegarder immédiatement en BDD de manière synchrone
+                if added {
+                    if let Some(token) = crate::client::session::load_token() {
+                        let owned = cooks.owned;
+                        cooks.last_saved_owned = Some(owned);
+                        let rt = get_runtime();
+                        rt.block_on(async {
+                            if let Err(e) = network::update_user_cooks(token, owned).await {
+                                println!("❌ Erreur lors de la sauvegarde des cooks: {}", e);
+                            }
+                        });
+                    }
                 }
                 *color = BackgroundColor(Color::srgba(0.8, 0.6, 0.2, 0.95));
             }
