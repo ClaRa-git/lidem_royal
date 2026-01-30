@@ -242,9 +242,9 @@ impl Default for ShopState {
 }
 
 #[derive(Resource)]
-struct CooksResource {
-    available: u32,
-    owned: u32,
+pub struct CooksResource {
+    pub available: u32,
+    pub owned: u32,
     timer: Timer,
     last_saved_owned: Option<u32>,
 }
@@ -954,23 +954,34 @@ fn setup_shop_ui(mut commands: Commands, asset_server: Res<AssetServer>, shop_st
                 ..default()
             })
             .with_children(|parent| {
-                // Titre "BOUTIQUE" - Image centrée
+                // Header avec background + icône BOUTIQUE
                 parent.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(120.0),
+                        height: Val::Px(100.0),
                         flex_shrink: 0.0,
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
+                        overflow: Overflow::clip(),
                         ..default()
                     },
                 ))
                 .with_children(|header| {
                     header.spawn((
+                        ImageNode::new(asset_server.load("ui/header/header_background.png")),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        ZIndex(-1),
+                    ));
+                    header.spawn((
                         ImageNode::new(asset_server.load("ui/boutique_page/boutique_icon.png")),
                         Node {
-                            width: Val::Px(300.0),
-                            aspect_ratio: Some(3.75), // Ratio largeur/hauteur approximatif (ajustez selon votre image)
+                            width: Val::Px(280.0),
+                            aspect_ratio: Some(3.75),
                             ..default()
                         },
                     ));

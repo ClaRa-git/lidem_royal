@@ -1,11 +1,11 @@
 use super::{AppState, LoggedUser};
-use bevy::audio::{AudioSink, Volume};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use crate::client::{network, session};
 use crossbeam_channel::{unbounded, Receiver, Sender};
+use std::collections::HashMap;
 use rfd::AsyncFileDialog;
 use std::sync::OnceLock;
 
@@ -51,14 +51,11 @@ impl Plugin for SettingsPlugin {
                     update_input_visual_state,
                     update_cursor_blink,
                     handle_volume_buttons,
-                    update_settings_music_volume,
                     handle_avatar_pick_button,
                     handle_preset_avatar_button,
                     handle_open_preset_popup,
                     handle_close_preset_popup,
                     update_settings_ui,
-                    handle_logout_button,
-
                 )
                     .run_if(in_state(AppState::Settings)),
             )
@@ -113,37 +110,6 @@ fn get_runtime() -> &'static tokio::runtime::Runtime {
 
 #[derive(Component)]
 struct SettingsScreen;
-
-#[derive(Component)]
-struct SettingsMusic;
-
-#[derive(Component)]
-struct LogoutButton;
-
-type LogoutButtonQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static Interaction, &'static mut BackgroundColor),
-    (Changed<Interaction>, With<LogoutButton>),
->;
-
-fn handle_logout_button(
-    mut interaction_query: LogoutButtonQuery,
-    mut next_state: ResMut<NextState<AppState>>,
-    mut logged_user: ResMut<LoggedUser>,
-) {
-    for (interaction, mut color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                let _ = session::delete_token();
-                logged_user.username.clear();
-                next_state.set(AppState::Login);
-            }
-            Interaction::Hovered => *color = BackgroundColor(Color::srgb(0.9, 0.3, 0.3)),
-            Interaction::None => *color = BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-        }
-    }
-}
 
 #[derive(Component)]
 struct BackButton;
@@ -347,8 +313,6 @@ impl Default for AvatarPresetListChannel {
     }
 }
 
-
-
 #[derive(Resource)]
 struct AvatarPresetApplyChannel {
     sender: Sender<AvatarPresetApplyEvent>,
@@ -420,12 +384,14 @@ struct SettingsState {
     avatar_path_input: String,
     password_input: String,
     avatar_handle: Option<Handle<Image>>,
+    placeholder_handle: Option<Handle<Image>>,
     focused_field: Option<InputField>,
     music_volume: f32,
     sfx_volume: f32,
     avatar_pick_in_flight: bool,
     avatar_remote_in_flight: bool,
     avatar_presets: Vec<String>,
+    avatar_preset_thumbs: HashMap<String, Handle<Image>>,
 }
 
 impl Default for SettingsState {
@@ -435,12 +401,14 @@ impl Default for SettingsState {
             avatar_path_input: String::new(),
             password_input: String::new(),
             avatar_handle: None,
+            placeholder_handle: None,
             focused_field: None,
             music_volume: 0.5,
             sfx_volume: 0.5,
             avatar_pick_in_flight: false,
             avatar_remote_in_flight: false,
             avatar_presets: Vec::new(),
+            avatar_preset_thumbs: HashMap::new(),
         }
     }
 }
@@ -472,7 +440,7 @@ fn setup_settings_ui(
     asset_server: Res<AssetServer>,
     audio_settings_channel: Res<AudioSettingsChannel>,
 ) {
-    let font = asset_server.load("fonts/Bungee-Regular.ttf");
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     println!("[SETTINGS] LoggedUser.avatar_path actuel: '{}'", logged_user.avatar_path);
     settings_state.username_input = logged_user.username.clone();
     settings_state.avatar_path_input = logged_user.avatar_path.clone();
@@ -508,38 +476,30 @@ fn setup_settings_ui(
     
     let avatar_path = settings_state.avatar_path_input.trim().to_string();
     println!("[SETTINGS] Avatar path pour chargement: '{}'", avatar_path);
+    let placeholder = ensure_placeholder_avatar(&mut settings_state, &mut images);
+
     if is_remote_avatar_path(&avatar_path) {
         println!("[SETTINGS] Chargement avatar distant...");
-        settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+        settings_state.avatar_handle = Some(placeholder.clone());
         settings_state.avatar_remote_in_flight = true;
         request_remote_avatar(&avatar_remote_load_channel, avatar_path);
     } else if avatar_path.is_empty() {
         println!("[SETTINGS] Avatar path vide, récupération depuis session...");
         if let Some(token) = session::load_token() {
-            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+            settings_state.avatar_handle = Some(placeholder.clone());
             settings_state.avatar_remote_in_flight = true;
             request_remote_avatar_from_session(&avatar_remote_load_channel, token);
         } else {
-            settings_state.avatar_handle = Some(create_placeholder_avatar(&mut images));
+            settings_state.avatar_handle = Some(placeholder.clone());
         }
     } else {
-        settings_state.avatar_handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
+        let handle = load_avatar_from_path(&settings_state.avatar_path_input, &mut images)
             .ok()
-            .or_else(|| Some(create_placeholder_avatar(&mut images)));
+            .unwrap_or_else(|| placeholder.clone());
+        set_settings_avatar_handle(&mut settings_state, &mut images, handle);
     }
 
     commands.spawn((Camera2d, SettingsScreen));
-
-    let music_handle = asset_server.load("sounds/music_intro.mp3");
-    commands.spawn((
-        AudioPlayer::new(music_handle),
-        PlaybackSettings {
-            volume: Volume::new(settings_state.music_volume),
-            ..PlaybackSettings::LOOP
-        },
-        SettingsMusic,
-        SettingsScreen,
-    ));
 
     commands
         .spawn((
@@ -679,29 +639,6 @@ fn setup_settings_ui(
                     ));
                 });
 
-                parent
-                        .spawn((
-                            Button,
-                            Node {
-                                margin: UiRect::top(Val::Px(12.0)),
-                                padding: UiRect::all(Val::Px(12.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.8, 0.2, 0.2)),
-                            SettingsScreen,
-                            LogoutButton,
-                        ))
-                        .with_children(|p| {
-                            p.spawn((
-                                Text::new("Déconnexion"),
-                                TextFont {
-                                    font: font.clone(),
-                                    font_size: 16.0,
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                            ));
-                        });
             parent.spawn((
                 Text::new(""),
                 TextFont {
@@ -894,12 +831,11 @@ fn spawn_input_row(
                     font_size: 16.0,
                     ..default()
                 },
-                TextColor(Color::WHITE),
-                // Node {
-                //     flex_direction: FlexDirection::Row,
-                //     align_items: AlignItems::Center,
-                //     ..default()
-                // }
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
             )).with_children(|row| {
                 row.spawn((
                     Text::new(""),
@@ -1441,8 +1377,6 @@ fn update_cursor_blink(
 
 /// Ajuste les volumes musique/SFX via les boutons +/–.
 fn handle_volume_buttons(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
     mut down_query: Query<(&Interaction, &VolumeDownButton), Changed<Interaction>>,
     mut up_query: Query<(&Interaction, &VolumeUpButton), Changed<Interaction>>,
     mut settings_state: ResMut<SettingsState>,
@@ -1451,49 +1385,14 @@ fn handle_volume_buttons(
         if *interaction == Interaction::Pressed {
             let volume = volume_mut(&mut settings_state, button.0);
             *volume = (*volume - 0.05).clamp(0.0, 1.0);
-            if matches!(button.0, AudioChannel::Sfx) {
-                spawn_sfx_preview(&mut commands, &asset_server, *volume);
-            }
         }
     }
     for (interaction, button) in &mut up_query {
         if *interaction == Interaction::Pressed {
             let volume = volume_mut(&mut settings_state, button.0);
             *volume = (*volume + 0.05).clamp(0.0, 1.0);
-            if matches!(button.0, AudioChannel::Sfx) {
-                spawn_sfx_preview(&mut commands, &asset_server, *volume);
-            }
         }
     }
-}
-
-fn update_settings_music_volume(
-    settings_state: Res<SettingsState>,
-    music_query: Query<&AudioSink, With<SettingsMusic>>,
-) {
-    if !settings_state.is_changed() {
-        return;
-    }
-
-    for sink in &music_query {
-        sink.set_volume(settings_state.music_volume);
-    }
-}
-
-fn spawn_sfx_preview(commands: &mut Commands, asset_server: &AssetServer, volume: f32) {
-    if volume <= 0.0 {
-        return;
-    }
-
-    let sfx_handle = asset_server.load("sounds/sfx28-attack-338386.mp3");
-    commands.spawn((
-        AudioPlayer::new(sfx_handle),
-        PlaybackSettings {
-            volume: Volume::new(volume),
-            ..PlaybackSettings::DESPAWN
-        },
-        SettingsScreen,
-    ));
 }
 
 /// Ouvre le sélecteur de fichier pour choisir un avatar local.
@@ -1593,7 +1492,7 @@ fn handle_avatar_pick_result(
         // Display local preview immediately
         match load_avatar_from_bytes(bytes, &mut images) {
             Ok(handle) => {
-                settings_state.avatar_handle = Some(handle);
+                set_settings_avatar_handle(&mut settings_state, &mut images, handle);
                 if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                     **text = "Upload en cours...".to_string();
                     *color = TextColor(Color::srgb(0.9, 0.9, 0.9));
@@ -1682,7 +1581,7 @@ fn handle_avatar_preset_list_result(
     container_query: Query<(Entity, Option<&Children>), With<PresetListContainer>>,
     asset_server: Res<AssetServer>,
 ) {
-    let font = asset_server.load("fonts/Bungee-Regular.ttf");
+    let font = asset_server.load("fonts/Modak-Regular.ttf");
     for event in events.read() {
         if let Some(ref message) = event.error {
             if let Ok((mut text, mut color)) = status_query.get_single_mut() {
@@ -1696,9 +1595,11 @@ fn handle_avatar_preset_list_result(
         let Ok((container, children)) = container_query.get_single() else { continue };
         if let Some(children) = children {
             for child in children.iter() {
-                commands.entity(*child).try_despawn_recursive();
+                commands.entity(*child).despawn_recursive();
             }
         }
+
+        let placeholder = ensure_placeholder_avatar(&mut settings_state, &mut images);
 
         commands.entity(container).with_children(|parent| {
             if settings_state.avatar_presets.is_empty() {
@@ -1713,7 +1614,8 @@ fn handle_avatar_preset_list_result(
                 ));
             } else {
                 for preset in &settings_state.avatar_presets {
-                    let placeholder = create_placeholder_avatar(&mut images);
+                    let cached_thumb = settings_state.avatar_preset_thumbs.get(preset).cloned();
+                    let thumb_handle = cached_thumb.unwrap_or_else(|| placeholder.clone());
                     parent
                         .spawn((
                             Button,
@@ -1729,7 +1631,7 @@ fn handle_avatar_preset_list_result(
                             BorderRadius::all(Val::Px(32.0)),
                             BackgroundColor(Color::srgb(0.2, 0.6, 0.9)),
                             // L’image est sur le bouton pour être découpée en rond.
-                            ImageNode::new(placeholder),
+                            ImageNode::new(thumb_handle),
                             PresetAvatarButton {
                                 filename: preset.clone(),
                             },
@@ -1873,7 +1775,7 @@ fn handle_avatar_remote_load_result(
         }
         let Some(bytes) = event.bytes.as_ref() else { continue };
         if let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) {
-            settings_state.avatar_handle = Some(handle);
+            set_settings_avatar_handle(&mut settings_state, &mut images, handle);
         }
     }
 }
@@ -1919,11 +1821,19 @@ fn handle_avatar_upload_result(
 fn handle_avatar_preset_thumb_result(
     mut events: EventReader<AvatarPresetThumbEvent>,
     mut images: ResMut<Assets<Image>>,
+    mut settings_state: ResMut<SettingsState>,
     mut thumb_query: Query<(&PresetAvatarImage, &mut ImageNode)>,
 ) {
     for event in events.read() {
         let Some(bytes) = event.bytes.as_ref() else { continue };
-        let Ok(handle) = load_avatar_from_bytes(bytes, &mut images) else { continue };
+        let cached = settings_state.avatar_preset_thumbs.get(&event.filename).cloned();
+        let handle = if let Some(existing) = cached {
+            existing
+        } else {
+            let Ok(new_handle) = load_avatar_from_bytes(bytes, &mut images) else { continue };
+            settings_state.avatar_preset_thumbs.insert(event.filename.clone(), new_handle.clone());
+            new_handle
+        };
 
         for (image_marker, mut image_node) in &mut thumb_query {
             if image_marker.filename == event.filename {
@@ -2001,7 +1911,7 @@ fn handle_avatar_preset_apply_result(
         if let Some(ref bytes) = event.image_bytes {
             match load_avatar_from_bytes(bytes, &mut images) {
                 Ok(handle) => {
-                    settings_state.avatar_handle = Some(handle);
+                    set_settings_avatar_handle(&mut settings_state, &mut images, handle);
                     if let Ok((mut text, mut color)) = status_query.get_single_mut() {
                         **text = event.message.clone();
                         *color = TextColor(Color::srgb(0.3, 1.0, 0.3));
@@ -2168,10 +2078,52 @@ fn volume_mut(settings_state: &mut SettingsState, channel: AudioChannel) -> &mut
 }
 
 /// Nettoie l’UI des paramètres lors de la sortie d’état.
-fn cleanup_settings_ui(mut commands: Commands, query: Query<Entity, With<SettingsScreen>>) {
+fn cleanup_settings_ui(
+    mut commands: Commands,
+    query: Query<Entity, With<SettingsScreen>>,
+    mut settings_state: ResMut<SettingsState>,
+    mut images: ResMut<Assets<Image>>,
+) {
     for entity in query.iter() {
-        commands.entity(entity).try_despawn_recursive();
+        commands.entity(entity).despawn_recursive();
     }
+
+    let placeholder = settings_state.placeholder_handle.clone();
+    if let Some(handle) = settings_state.avatar_handle.take() {
+        if Some(handle.clone()) != placeholder {
+            images.remove(handle.id());
+        }
+    }
+
+    for (_, handle) in settings_state.avatar_preset_thumbs.drain() {
+        images.remove(handle.id());
+    }
+}
+
+fn ensure_placeholder_avatar(
+    settings_state: &mut SettingsState,
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    if let Some(handle) = settings_state.placeholder_handle.clone() {
+        return handle;
+    }
+    let handle = create_placeholder_avatar(images);
+    settings_state.placeholder_handle = Some(handle.clone());
+    handle
+}
+
+fn set_settings_avatar_handle(
+    settings_state: &mut SettingsState,
+    images: &mut Assets<Image>,
+    new_handle: Handle<Image>,
+) {
+    let placeholder = settings_state.placeholder_handle.clone();
+    if let Some(old_handle) = settings_state.avatar_handle.take() {
+        if Some(old_handle.clone()) != placeholder && old_handle != new_handle {
+            images.remove(old_handle.id());
+        }
+    }
+    settings_state.avatar_handle = Some(new_handle);
 }
 
 /// Génère un avatar de secours 1x1 pour éviter un sprite vide.
